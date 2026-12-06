@@ -1884,6 +1884,19 @@ def add_page_style() -> None:
             border-right: 1px solid rgba(0, 0, 0, .08);
         }
         [data-testid="stSidebar"] * { color: #f3f5ef; }
+        [data-testid="stSidebar"] [data-testid="stForm"] label,
+        [data-testid="stSidebar"] [data-testid="stForm"] label *,
+        [data-testid="stSidebar"] [data-testid="stForm"] input,
+        [data-testid="stSidebar"] [data-testid="stForm"] textarea {
+            color: var(--ink) !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stForm"] input::placeholder,
+        [data-testid="stSidebar"] [data-testid="stForm"] textarea::placeholder {
+            color: var(--muted) !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stForm"] button {
+            color: var(--forest) !important;
+        }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
             color: rgba(243, 245, 239, .7);
         }
