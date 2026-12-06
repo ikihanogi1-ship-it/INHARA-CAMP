@@ -1897,6 +1897,18 @@ def add_page_style() -> None:
         [data-testid="stSidebar"] [data-testid="stForm"] button {
             color: var(--forest) !important;
         }
+        [data-testid="stSidebar"] [data-testid="stExpander"] * {
+            color: var(--ink) !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stForm"] button:disabled {
+            border-color: #c3d0c8 !important;
+            background: #e8eeea !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stAlert"],
+        [data-testid="stSidebar"] [data-testid="stAlert"] * {
+            color: var(--ink) !important;
+        }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
             color: rgba(243, 245, 239, .7);
         }
@@ -4543,6 +4555,7 @@ def set_main_menu(menu_page: str) -> None:
 
 def render_password_change() -> None:
     with st.expander("Ganti password"):
+        st.caption("Password baru minimal 12 karakter.")
         with st.form("change_own_password"):
             current_password = st.text_input("Password saat ini", type="password")
             new_password = st.text_input("Password baru", type="password")
