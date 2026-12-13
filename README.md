@@ -23,9 +23,9 @@ Owner.
 
 | Peran | Ringkasan akses | Username demo | Sandi simulasi |
 |---|---|---|---|
-| Petugas | Menjalankan penyewaan, pembayaran, pengembalian, dan melihat data operasional; tidak dapat mengubah master atau membatalkan transaksi. | `petugas_demo` | `PetugasDemo2026!` |
-| Kepala | Memiliki akses Petugas serta mengelola master data, membatalkan transaksi dengan alasan, dan mengelola akun. | `kepala_demo` | `KepalaDemo2026!` |
-| Owner | Membaca Dasbor Owner dan mengunduh rekap periode; tidak dapat mengubah data bisnis. | `owner_demo` | `OwnerDemo2026!` |
+| Petugas | Menjalankan penyewaan, pembayaran, pengembalian, dan melihat data operasional; tidak dapat mengubah master atau membatalkan transaksi. | `petugas` | `inharapetugas1` |
+| Kepala | Memiliki akses Petugas serta mengelola master data, membatalkan transaksi dengan alasan, dan mengelola akun. | `kepala` | `inharakepala1` |
+| Owner | Membaca Dasbor Owner dan mengunduh rekap periode; tidak dapat mengubah data bisnis. | `owner` | `inharaowner1` |
 
 Kredensial tersebut khusus untuk aplikasi dan data simulasi publik. Jangan
 gunakan pada aplikasi atau sistem produksi. Akun Petugas/Owner dibuat otomatis
@@ -142,14 +142,14 @@ tetap simulasi.
 
 ```toml
 [auth]
-username = "kepala_demo"
-password = "KepalaDemo2026!"
+username = "kepala"
+password = "inharakepala1"
 
 [demo_accounts]
-petugas_username = "petugas_demo"
-petugas_password = "PetugasDemo2026!"
-owner_username = "owner_demo"
-owner_password = "OwnerDemo2026!"
+petugas_username = "petugas"
+petugas_password = "inharapetugas1"
+owner_username = "owner"
+owner_password = "inharaowner1"
 
 # Optional additional Kepala account; use a new username if needed.
 # kepala_username = "kepala_baru"
