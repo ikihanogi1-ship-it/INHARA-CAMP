@@ -785,6 +785,53 @@ class RentalDatabaseTests(unittest.TestCase):
             app.verify_password_hash("petugas-demo-password-2026", petugas_hash)
         )
 
+    def test_existing_database_seeds_accounts_without_resetting_users(self):
+        self.make_rental(
+            date.today() + timedelta(days=1),
+            date.today() + timedelta(days=2),
+        )
+        with app.connect_db() as connection:
+            connection.execute(
+                """
+                INSERT INTO users (username, password_hash, role, is_active, created_at)
+                VALUES (?, ?, 'Owner', 1, ?)
+                """,
+                (
+                    "owner_uji",
+                    app.hash_password("old-owner-password-2026"),
+                    date.today().isoformat(),
+                ),
+            )
+
+        demo_credentials = (
+            ("kepala_uji", "kepala-test-password-2026", "Kepala"),
+            ("petugas_uji", "petugas-test-password-2026", "Petugas"),
+            ("owner_uji", "new-owner-password-2026", "Owner"),
+        )
+        with patch.object(
+            app, "demo_account_credentials", return_value=demo_credentials
+        ):
+            app.init_db(seed_simulation=False)
+            app.init_db(seed_simulation=False)
+
+        self.assertIsNotNone(
+            app.authenticate_user("kepala_uji", "kepala-test-password-2026")
+        )
+        self.assertIsNotNone(
+            app.authenticate_user("petugas_uji", "petugas-test-password-2026")
+        )
+        self.assertIsNotNone(
+            app.authenticate_user("owner_uji", "old-owner-password-2026")
+        )
+        self.assertIsNone(
+            app.authenticate_user("owner_uji", "new-owner-password-2026")
+        )
+        with app.connect_db() as connection:
+            transaction_count = connection.execute(
+                "SELECT COUNT(*) FROM rental_transactions"
+            ).fetchone()[0]
+        self.assertEqual(transaction_count, 1)
+
     def test_owner_summary_and_csv_use_the_same_active_transactions(self):
         app.seed_simulation_data()
         today = date.today()

@@ -896,6 +896,7 @@ def _finish_database_setup(connection: DatabaseConnection) -> None:
     backfill_rental_unit_details(connection)
     backfill_rental_unit_returns(connection)
     seed_bootstrap_admin(connection)
+    seed_demo_accounts(connection)
 
 
 def migrate_transaction_actor_columns(connection: DatabaseConnection) -> None:
@@ -1101,12 +1102,16 @@ def demo_account_credentials() -> tuple[tuple[str, str, str], ...]:
         return ()
 
     accounts = []
-    for role, username_key, password_key in (
-        ("Petugas", "petugas_username", "petugas_password"),
-        ("Owner", "owner_username", "owner_password"),
-    ):
+    account_settings = (
+        ("Kepala", "kepala_username", "kepala_password", True),
+        ("Petugas", "petugas_username", "petugas_password", False),
+        ("Owner", "owner_username", "owner_password", False),
+    )
+    for role, username_key, password_key, optional in account_settings:
         username = str(settings.get(username_key, "")).strip().lower()
         password = str(settings.get(password_key, ""))
+        if optional and not username and not password:
+            continue
         if not re.fullmatch(r"[a-z0-9._-]{3,32}", username):
             raise RuntimeError(f"Username demo {role} pada Secrets tidak valid.")
         if len(password) < 12:
@@ -1447,8 +1452,6 @@ def seed_simulation_data() -> bool:
         ).fetchone()
         if equipment is None:
             raise RuntimeError("Data simulasi tidak dapat dibuat tanpa stok alat.")
-        seed_demo_accounts(connection)
-
         for index, (start, due, status, cancellation_note) in enumerate(
             entries, start=1
         ):

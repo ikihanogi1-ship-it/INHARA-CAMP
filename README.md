@@ -29,8 +29,11 @@ Owner.
 
 Kredensial tersebut khusus untuk aplikasi dan data simulasi publik. Jangan
 gunakan pada aplikasi atau sistem produksi. Akun Petugas/Owner dibuat otomatis
-pada database baru ketika `[demo_accounts]` dikonfigurasi; pada database yang
-sudah berisi transaksi, buat akun demo melalui **Pengguna & audit**.
+pada setiap startup jika `[demo_accounts]` dikonfigurasi dan username belum
+terdaftar, termasuk pada database yang sudah berisi transaksi. Akun yang sudah
+ada tidak diubah atau di-reset. Untuk memulihkan akses Kepala, tambahkan
+`kepala_username` dan `kepala_password` opsional dengan username baru ke
+`[demo_accounts]`; akun tersebut akan dibuat tanpa mengubah akun lama.
 
 Fitur meliputi data kategori dan alat, identitas penyewa, ketersediaan stok per
 periode, perhitungan biaya sewa, pengembalian, denda keterlambatan, serta ekspor
@@ -125,9 +128,11 @@ Buat file `.streamlit/secrets.toml` (lokal) atau atur **Secrets** pada pengatura
 aplikasi Streamlit Cloud. Contoh khusus demo tersedia di
 `.streamlit/secrets.toml.example`; isinya adalah kredensial publik simulasi,
 bukan untuk produksi. Bagian `[auth]` hanya digunakan untuk membuat akun Kepala
-pertama jika database belum memiliki Kepala aktif. Hapus bagian `[auth]` dari
-Secrets setelah Kepala pertama berhasil dibuat. Password disimpan di database
-hanya sebagai hash. Jangan commit file `secrets.toml`.
+pertama jika database belum memiliki Kepala aktif; mengubahnya tidak mereset
+akun Kepala yang sudah ada. Akun demo yang dikonfigurasi dibuat hanya jika
+username belum digunakan. Gunakan username baru untuk memulihkan akses jika
+sandi akun lama tidak diketahui. Password disimpan di database hanya sebagai
+hash. Jangan commit file `secrets.toml`.
 Untuk Streamlit Cloud, salin `[auth]` dan `[demo_accounts]` ke **Secrets**,
 tambahkan `[database]` dengan URI Supabase yang valid, lalu pastikan data demo
 tetap simulasi.
@@ -142,6 +147,10 @@ petugas_username = "petugas_demo"
 petugas_password = "PetugasDemo2026!"
 owner_username = "owner_demo"
 owner_password = "OwnerDemo2026!"
+
+# Optional additional Kepala account; use a new username if needed.
+# kepala_username = "kepala_baru"
+# kepala_password = "ganti-dengan-sandi-kuat-minimal-12-karakter"
 
 [database]
 url = "postgresql://postgres:ISI_PASSWORD@HOST:5432/postgres?sslmode=require"
@@ -180,7 +189,9 @@ dijalankan pada database baru, katalog dan transaksi simulasi lintas periode
 dibuat otomatis. Data disimpan dalam `inhara_camp.db` di folder aplikasi.
 Login menggunakan satu
 akun Kepala awal dari Streamlit Secrets; Kepala dapat membuat akun Petugas dan
-Owner melalui menu **Pengguna & audit**. Pada Streamlit Cloud, aplikasi memakai PostgreSQL
+Owner melalui menu **Pengguna & audit**. Akun dari `[demo_accounts]` akan
+dipastikan tersedia setiap startup bila username belum terpakai; sandi akun
+yang sudah ada tidak diubah. Pada Streamlit Cloud, aplikasi memakai PostgreSQL
 Supabase saat `database.url` tersedia; SQLite lokal
 di lingkungan cloud tidak dijamin bertahan setelah aplikasi dimulai ulang.
 Database lama dimigrasikan dengan mengubah role Admin menjadi Kepala tanpa
