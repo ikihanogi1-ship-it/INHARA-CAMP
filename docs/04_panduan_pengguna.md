@@ -34,6 +34,12 @@ produksi pada demo publik.
 
 ## Bukti visual
 
-Simpan tangkapan layar halaman login, menu Petugas, pembatalan dan audit Kepala,
-serta Dasbor Owner di `docs/screenshot/` setelah uji manual dilakukan. Screenshot
-harus menggunakan data simulasi dan tidak boleh menampilkan sandi.
+Screenshot halaman role live yang sudah tersedia:
+
+- [Ringkasan Kepala](<screenshot/Dasbor Role kepala.png>)
+- [Ringkasan Petugas](<screenshot/Dasbor Role petugas.png>)
+- [Dasbor Owner](<screenshot/Dasbor Role owner.png>)
+
+Screenshot menggunakan data simulasi. Bukti halaman role tidak menggantikan
+pengujian otorisasi backend. Tambahkan screenshot pembatalan/audit Kepala dan
+hasil unduh CSV setelah skenario tersebut diverifikasi.

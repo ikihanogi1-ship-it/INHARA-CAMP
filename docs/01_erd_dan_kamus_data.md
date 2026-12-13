@@ -126,6 +126,8 @@ erDiagram
     }
 ```
 
+![Diagram ERD lengkap](erd_inhara_camp.png)
+
 `audit_log.entity_type` dan `entity_id` menunjuk entitas secara polimorfik dan
 bukan foreign key langsung ke `rental_transactions`. `created_by` dan
 `cancelled_by` pada transaksi adalah snapshot username, bukan foreign key.
