@@ -31,6 +31,21 @@ DEFAULT_CATALOG_VERSION = "1"
 LOGO_PATH = Path(__file__).with_name("Logo Inhara.png")
 FINE_RATE_PERCENT = 20
 PAYMENT_METHODS = ("Tunai", "QRIS")
+USER_ROLES = ("Petugas", "Kepala", "Owner")
+MONTH_NAMES_ID = (
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+)
 PASSWORD_HASH_ITERATIONS = 600_000
 TRANSACTION_STATUS_STYLES = {
     "Dibatalkan": (
@@ -190,7 +205,7 @@ def authenticate_user(username: str, password: str) -> DatabaseRow | None:
         ).fetchone()
     if (
         user
-        and user["role"] == "Admin"
+        and user["role"] in USER_ROLES
         and user["is_active"]
         and verify_password_hash(password, user["password_hash"])
     ):
@@ -198,7 +213,7 @@ def authenticate_user(username: str, password: str) -> DatabaseRow | None:
     return None
 
 
-def authenticate_admin() -> bool:
+def authenticate_user_session() -> bool:
     session_user_id = st.session_state.get("user_id")
     if session_user_id is not None:
         with connect_db() as connection:
@@ -209,7 +224,7 @@ def authenticate_admin() -> bool:
                 """,
                 (session_user_id,),
             ).fetchone()
-        if user and user["role"] == "Admin" and user["is_active"]:
+        if user and user["role"] in USER_ROLES and user["is_active"]:
             st.session_state["username"] = user["username"]
             st.session_state["role"] = user["role"]
             return True
@@ -218,18 +233,18 @@ def authenticate_admin() -> bool:
 
     with connect_db() as connection:
         user_count = connection.execute(
-            "SELECT COUNT(*) FROM users WHERE role = 'Admin' AND is_active = 1"
+            "SELECT COUNT(*) FROM users WHERE is_active = 1"
         ).fetchone()[0]
     st.title("INHARA CAMP")
     st.subheader("Login")
     if not user_count:
         st.error(
             "Belum ada akun. Konfigurasikan [auth] pada Secrets untuk membuat "
-            "akun Admin pertama."
+            "akun Kepala pertama."
         )
         return False
 
-    with st.form("admin_login"):
+    with st.form("user_login"):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
         submitted = st.form_submit_button("Masuk", type="primary")
@@ -245,14 +260,23 @@ def authenticate_admin() -> bool:
     return False
 
 
-def is_admin() -> bool:
-    return st.session_state.get("role") == "Admin"
+def is_kepala() -> bool:
+    return st.session_state.get("role") == "Kepala"
 
 
-def require_admin_access() -> bool:
-    if is_admin():
+def is_owner() -> bool:
+    return st.session_state.get("role") == "Owner"
+
+
+def current_role() -> str | None:
+    role = st.session_state.get("role")
+    return role if role in USER_ROLES else None
+
+
+def require_kepala_access() -> bool:
+    if is_kepala():
         return True
-    st.error("Fitur ini hanya dapat diakses oleh Admin.")
+    st.error("Fitur ini hanya dapat diakses oleh Kepala.")
     return False
 
 
@@ -398,6 +422,13 @@ def current_user_id() -> int | None:
     return st.session_state.get("user_id")
 
 
+def current_username() -> str | None:
+    if get_script_run_ctx(suppress_warning=True) is None:
+        return None
+    username = st.session_state.get("username")
+    return username if isinstance(username, str) and username else None
+
+
 def record_audit(
     connection: DatabaseConnection,
     action: str,
@@ -420,22 +451,35 @@ def record_audit(
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
-
-
 def validate_new_password(password: str) -> None:
     if len(password) < 12:
         raise ValueError("Password harus terdiri dari minimal 12 karakter.")
 
 
-def require_admin_role(actor_role: str | None) -> None:
-    if actor_role != "Admin":
-        raise ValueError("Hanya Admin yang dapat mengelola akun pengguna.")
+def require_kepala_role(actor_role: str | None) -> None:
+    if actor_role != "Kepala":
+        raise ValueError("Hanya Kepala yang dapat mengelola akun pengguna.")
+
+
+def require_operational_role(actor_role: str | None) -> None:
+    if actor_role not in {"Petugas", "Kepala"}:
+        raise ValueError("Tindakan ini hanya dapat dilakukan oleh Petugas atau Kepala.")
+
+
+def require_owner_role(actor_role: str | None) -> None:
+    if actor_role != "Owner":
+        raise ValueError("Dasbor bisnis hanya dapat diakses oleh Owner.")
 
 
 def create_user_account(
-    username: str, password: str, actor_role: str | None = None
+    username: str,
+    password: str,
+    role: str = "Petugas",
+    actor_role: str | None = None,
 ) -> None:
-    require_admin_role(actor_role)
+    require_kepala_role(actor_role)
+    if role not in {"Petugas", "Owner"}:
+        raise ValueError("Kepala hanya dapat membuat akun Petugas atau Owner.")
     normalized_username = username.strip().lower()
     if not re.fullmatch(r"[a-z0-9._-]{3,32}", normalized_username):
         raise ValueError(
@@ -447,17 +491,18 @@ def create_user_account(
         cursor = connection.execute(
             """
             INSERT INTO users (username, password_hash, role, is_active, created_at)
-            VALUES (?, ?, 'Admin', 1, ?)
+            VALUES (?, ?, ?, 1, ?)
             RETURNING id
             """,
             (
                 normalized_username,
                 hash_password(password),
+                role,
                 datetime.now().isoformat(timespec="seconds"),
             ),
         )
         user_id = cursor.fetchone()["id"]
-        record_audit(connection, "buat akun Admin", "user", user_id)
+        record_audit(connection, f"buat akun {role}", "user", user_id)
 
 
 def change_user_password(
@@ -492,7 +537,7 @@ def change_user_password(
 def reset_user_password(
     user_id: int, new_password: str, actor_role: str | None = None
 ) -> None:
-    require_admin_role(actor_role)
+    require_kepala_role(actor_role)
     validate_new_password(new_password)
     with connect_db() as connection:
         cursor = connection.execute(
@@ -507,7 +552,7 @@ def reset_user_password(
 def set_user_active(
     user_id: int, is_active: bool, actor_role: str | None = None
 ) -> None:
-    require_admin_role(actor_role)
+    require_kepala_role(actor_role)
     if not is_active and user_id == current_user_id():
         raise ValueError("Anda tidak dapat menonaktifkan akun sendiri.")
     with connect_db() as connection:
@@ -517,12 +562,12 @@ def set_user_active(
         ).fetchone()
         if user is None:
             raise ValueError("Akun tidak ditemukan.")
-        if not is_active and user["role"] == "Admin" and user["is_active"]:
-            admin_count = connection.execute(
-                "SELECT COUNT(*) FROM users WHERE role = 'Admin' AND is_active = 1"
+        if not is_active and user["role"] == "Kepala" and user["is_active"]:
+            kepala_count = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE role = 'Kepala' AND is_active = 1"
             ).fetchone()[0]
-            if admin_count <= 1:
-                raise ValueError("Setidaknya harus ada satu Admin aktif.")
+            if kepala_count <= 1:
+                raise ValueError("Setidaknya harus ada satu Kepala aktif.")
         connection.execute(
             "UPDATE users SET is_active = ? WHERE id = ?",
             (int(is_active), user_id),
@@ -735,6 +780,8 @@ CREATE TABLE IF NOT EXISTS rental_transactions (
     returned_at TEXT,
     cancelled_at TEXT,
     cancellation_note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    cancelled_by TEXT NOT NULL DEFAULT '',
     fine INTEGER NOT NULL DEFAULT 0 CHECK (fine >= 0),
     created_at TEXT NOT NULL
 );
@@ -804,7 +851,7 @@ CREATE TABLE IF NOT EXISTS users (
     id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role = 'Admin'),
+    role TEXT NOT NULL CHECK (role IN ('Petugas', 'Kepala', 'Owner')),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL
 );
@@ -831,6 +878,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 
 def _finish_database_setup(connection: DatabaseConnection) -> None:
+    migrate_transaction_actor_columns(connection)
     seed_default_catalog(connection)
     for equipment in connection.execute(
         "SELECT id, stock FROM equipment ORDER BY id"
@@ -850,15 +898,73 @@ def _finish_database_setup(connection: DatabaseConnection) -> None:
     seed_bootstrap_admin(connection)
 
 
-def migrate_single_admin_role(connection: DatabaseConnection) -> None:
+def migrate_transaction_actor_columns(connection: DatabaseConnection) -> None:
     if isinstance(connection, PostgresConnection):
+        transaction_columns = {
+            row["column_name"]
+            for row in connection.execute(
+                """
+                SELECT column_name FROM information_schema.columns
+                WHERE table_name = 'rental_transactions'
+                  AND table_schema = current_schema()
+                """
+            ).fetchall()
+        }
+    else:
+        transaction_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(rental_transactions)"
+            ).fetchall()
+        }
+
+    if "created_by" not in transaction_columns:
         connection.execute(
-            """
-            UPDATE users
-            SET role = 'Admin', is_active = 0
-            WHERE role != 'Admin'
-            """
+            "ALTER TABLE rental_transactions "
+            "ADD COLUMN created_by TEXT NOT NULL DEFAULT ''"
         )
+    if "cancelled_by" not in transaction_columns:
+        connection.execute(
+            "ALTER TABLE rental_transactions "
+            "ADD COLUMN cancelled_by TEXT NOT NULL DEFAULT ''"
+        )
+
+    connection.execute(
+        """
+        UPDATE rental_transactions
+        SET created_by = COALESCE((
+            SELECT u.username
+            FROM audit_log a
+            JOIN users u ON u.id = a.actor_user_id
+            WHERE a.entity_type = 'rental'
+              AND a.entity_id = CAST(rental_transactions.id AS TEXT)
+              AND a.action = 'buat transaksi'
+            ORDER BY a.id
+            LIMIT 1
+        ), 'Tidak tercatat')
+        WHERE created_by = ''
+        """
+    )
+    connection.execute(
+        """
+        UPDATE rental_transactions
+        SET cancelled_by = COALESCE((
+            SELECT u.username
+            FROM audit_log a
+            JOIN users u ON u.id = a.actor_user_id
+            WHERE a.entity_type = 'rental'
+              AND a.entity_id = CAST(rental_transactions.id AS TEXT)
+              AND a.action = 'batalkan transaksi'
+            ORDER BY a.id DESC
+            LIMIT 1
+        ), 'Tidak tercatat')
+        WHERE status = 'Dibatalkan' AND cancelled_by = ''
+        """
+    )
+
+
+def migrate_multi_role_users(connection: DatabaseConnection) -> None:
+    if isinstance(connection, PostgresConnection):
         constraint = connection.execute(
             """
             SELECT pg_get_constraintdef(oid) AS definition
@@ -867,16 +973,31 @@ def migrate_single_admin_role(connection: DatabaseConnection) -> None:
               AND conname = 'users_role_check'
             """
         ).fetchone()
-        if constraint and "petugas" in constraint["definition"].casefold():
+        if constraint:
             connection.execute(
                 "ALTER TABLE users DROP CONSTRAINT users_role_check"
             )
-            connection.execute(
-                """
-                ALTER TABLE users
-                ADD CONSTRAINT users_role_check CHECK (role = 'Admin')
-                """
-            )
+        connection.execute(
+            """
+            UPDATE users
+            SET role = CASE
+                    WHEN role = 'Admin' THEN 'Kepala'
+                    WHEN role IN ('Petugas', 'Kepala', 'Owner') THEN role
+                    ELSE 'Kepala'
+                END,
+                is_active = CASE
+                    WHEN role IN ('Admin', 'Petugas', 'Kepala', 'Owner')
+                    THEN is_active ELSE 0
+                END
+            """
+        )
+        connection.execute(
+            """
+            ALTER TABLE users
+            ADD CONSTRAINT users_role_check
+            CHECK (role IN ('Petugas', 'Kepala', 'Owner'))
+            """
+        )
         return
 
     users_schema = connection.execute(
@@ -884,14 +1005,10 @@ def migrate_single_admin_role(connection: DatabaseConnection) -> None:
     ).fetchone()
     if users_schema is None:
         return
-    has_legacy_role_check = "petugas" in users_schema["sql"].casefold()
-    if not has_legacy_role_check:
+    schema_sql = users_schema["sql"].casefold()
+    if all(role.casefold() in schema_sql for role in USER_ROLES):
         connection.execute(
-            """
-            UPDATE users
-            SET role = 'Admin', is_active = 0
-            WHERE role != 'Admin'
-            """
+            "UPDATE users SET role = 'Kepala' WHERE role = 'Admin'"
         )
         return
 
@@ -900,18 +1017,13 @@ def migrate_single_admin_role(connection: DatabaseConnection) -> None:
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             """
-            UPDATE users
-            SET role = 'Admin', is_active = 0
-            WHERE role != 'Admin'
-            """
-        )
-        connection.execute(
-            """
-            CREATE TABLE users_admin_role (
+            CREATE TABLE users_multi_role (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role = 'Admin'),
+                role TEXT NOT NULL CHECK (
+                    role IN ('Petugas', 'Kepala', 'Owner')
+                ),
                 is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
                 created_at TEXT NOT NULL
             )
@@ -919,14 +1031,24 @@ def migrate_single_admin_role(connection: DatabaseConnection) -> None:
         )
         connection.execute(
             """
-            INSERT INTO users_admin_role
+            INSERT INTO users_multi_role
                 (id, username, password_hash, role, is_active, created_at)
-            SELECT id, username, password_hash, role, is_active, created_at
+            SELECT id, username, password_hash,
+                   CASE
+                       WHEN role = 'Admin' THEN 'Kepala'
+                       WHEN role IN ('Petugas', 'Kepala', 'Owner') THEN role
+                       ELSE 'Kepala'
+                   END,
+                   CASE
+                       WHEN role IN ('Admin', 'Petugas', 'Kepala', 'Owner')
+                       THEN is_active ELSE 0
+                   END,
+                   created_at
             FROM users
             """
         )
         connection.execute("DROP TABLE users")
-        connection.execute("ALTER TABLE users_admin_role RENAME TO users")
+        connection.execute("ALTER TABLE users_multi_role RENAME TO users")
         connection.commit()
     except Exception:
         if connection.in_transaction:
@@ -937,10 +1059,10 @@ def migrate_single_admin_role(connection: DatabaseConnection) -> None:
 
 
 def seed_bootstrap_admin(connection: DatabaseConnection) -> None:
-    active_admins = connection.execute(
-        "SELECT COUNT(*) FROM users WHERE role = 'Admin' AND is_active = 1"
+    active_kepala = connection.execute(
+        "SELECT COUNT(*) FROM users WHERE role = 'Kepala' AND is_active = 1"
     ).fetchone()[0]
-    if active_admins:
+    if active_kepala:
         return
     credentials = bootstrap_admin_credentials()
     if credentials is None:
@@ -953,7 +1075,7 @@ def seed_bootstrap_admin(connection: DatabaseConnection) -> None:
         connection.execute(
             """
             UPDATE users
-            SET password_hash = ?, role = 'Admin', is_active = 1
+            SET password_hash = ?, role = 'Kepala', is_active = 1
             WHERE id = ?
             """,
             (hash_password(password), existing_user["id"]),
@@ -962,7 +1084,7 @@ def seed_bootstrap_admin(connection: DatabaseConnection) -> None:
         connection.execute(
             """
             INSERT INTO users (username, password_hash, role, is_active, created_at)
-            VALUES (?, ?, 'Admin', 1, ?)
+            VALUES (?, ?, 'Kepala', 1, ?)
             """,
             (
                 username,
@@ -972,18 +1094,71 @@ def seed_bootstrap_admin(connection: DatabaseConnection) -> None:
         )
 
 
+def demo_account_credentials() -> tuple[tuple[str, str, str], ...]:
+    try:
+        settings = st.secrets["demo_accounts"]
+    except (KeyError, StreamlitSecretNotFoundError):
+        return ()
+
+    accounts = []
+    for role, username_key, password_key in (
+        ("Petugas", "petugas_username", "petugas_password"),
+        ("Owner", "owner_username", "owner_password"),
+    ):
+        username = str(settings.get(username_key, "")).strip().lower()
+        password = str(settings.get(password_key, ""))
+        if not re.fullmatch(r"[a-z0-9._-]{3,32}", username):
+            raise RuntimeError(f"Username demo {role} pada Secrets tidak valid.")
+        if len(password) < 12:
+            raise RuntimeError(
+                f"Password demo {role} pada Secrets harus minimal 12 karakter."
+            )
+        accounts.append((username, password, role))
+    return tuple(accounts)
+
+
+def seed_demo_accounts(connection: DatabaseConnection) -> None:
+    for username, password, role in demo_account_credentials():
+        existing = connection.execute(
+            "SELECT role, is_active FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if existing:
+            if existing["role"] != role or not existing["is_active"]:
+                raise RuntimeError(
+                    f"Akun demo {username} sudah ada dengan status/peran berbeda."
+                )
+            continue
+        cursor = connection.execute(
+            """
+            INSERT INTO users (username, password_hash, role, is_active, created_at)
+            VALUES (?, ?, ?, 1, ?)
+            RETURNING id
+            """,
+            (
+                username,
+                hash_password(password),
+                role,
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        user_id = cursor.fetchone()["id"]
+        record_audit(connection, f"buat akun demo {role}", "user", user_id)
+
+
 def _init_postgres_db() -> None:
     with connect_db() as connection:
         if not isinstance(connection, PostgresConnection):
             raise RuntimeError("Koneksi PostgreSQL tidak tersedia.")
         connection.executescript(POSTGRES_SCHEMA)
-        migrate_single_admin_role(connection)
+        migrate_multi_role_users(connection)
         _finish_database_setup(connection)
 
 
-def init_db() -> None:
+def init_db(seed_simulation: bool = False) -> None:
     if get_database_url():
         _init_postgres_db()
+        if seed_simulation:
+            seed_simulation_data()
         return
 
     with connect_db() as connection:
@@ -1023,6 +1198,8 @@ def init_db() -> None:
                 returned_at TEXT,
                 cancelled_at TEXT,
                 cancellation_note TEXT NOT NULL DEFAULT '',
+                created_by TEXT NOT NULL DEFAULT '',
+                cancelled_by TEXT NOT NULL DEFAULT '',
                 fine INTEGER NOT NULL DEFAULT 0 CHECK (fine >= 0),
                 created_at TEXT NOT NULL
             );
@@ -1093,7 +1270,9 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role = 'Admin'),
+                role TEXT NOT NULL CHECK (
+                    role IN ('Petugas', 'Kepala', 'Owner')
+                ),
                 is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
                 created_at TEXT NOT NULL
             );
@@ -1135,6 +1314,16 @@ def init_db() -> None:
                 ALTER TABLE rental_transactions
                 ADD COLUMN cancellation_note TEXT NOT NULL DEFAULT ''
                 """
+            )
+        if "created_by" not in transaction_columns:
+            connection.execute(
+                "ALTER TABLE rental_transactions "
+                "ADD COLUMN created_by TEXT NOT NULL DEFAULT ''"
+            )
+        if "cancelled_by" not in transaction_columns:
+            connection.execute(
+                "ALTER TABLE rental_transactions "
+                "ADD COLUMN cancelled_by TEXT NOT NULL DEFAULT ''"
             )
 
         equipment_columns = {
@@ -1184,8 +1373,214 @@ def init_db() -> None:
             finally:
                 connection.execute("PRAGMA foreign_keys = ON")
 
-        migrate_single_admin_role(connection)
+        migrate_multi_role_users(connection)
         _finish_database_setup(connection)
+
+    if seed_simulation:
+        seed_simulation_data()
+
+
+def seed_simulation_data() -> bool:
+    now = datetime.now().isoformat(timespec="seconds")
+    today = date.today()
+    current_month = today.replace(day=1)
+    previous_month = current_month - timedelta(days=1)
+    two_months_ago = previous_month.replace(day=1) - timedelta(days=1)
+    simulation_periods = (two_months_ago.replace(day=1), previous_month.replace(day=1))
+    historical_starts = [
+        month_start + timedelta(days=2)
+        for month_start in simulation_periods
+    ] + [
+        month_start + timedelta(days=7)
+        for month_start in simulation_periods
+    ]
+    historical_starts.sort()
+    entries: list[tuple[date, date, str, str]] = [
+        (start, start + timedelta(days=2), "Selesai", "")
+        for start in historical_starts
+    ]
+    completed_start = today - timedelta(days=min(10, max(2, today.day - 1)))
+    entries.append(
+        (completed_start, completed_start + timedelta(days=2), "Selesai", "")
+    )
+    overdue_start = today - timedelta(days=4)
+    entries.append(
+        (overdue_start, today - timedelta(days=2), "Aktif", "")
+    )
+    future_start = today + timedelta(days=2)
+    entries.append(
+        (
+            future_start,
+            future_start + timedelta(days=2),
+            "Dibatalkan",
+            "Pembatalan contoh untuk uji sistem.",
+        )
+    )
+
+    with connect_db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        seed_state = connection.execute(
+            "SELECT value FROM app_settings WHERE key = 'simulation_seed_version'"
+        ).fetchone()
+        if seed_state:
+            return False
+        existing_transactions = connection.execute(
+            "SELECT COUNT(*) FROM rental_transactions"
+        ).fetchone()[0]
+        if existing_transactions:
+            connection.execute(
+                """
+                INSERT INTO app_settings (key, value)
+                VALUES ('simulation_seed_version', 'existing-data')
+                """
+            )
+            return False
+
+        equipment = connection.execute(
+            """
+            SELECT e.id, e.code, e.equipment_name, e.daily_rate
+            FROM equipment e
+            WHERE e.stock > 0
+            ORDER BY e.id
+            LIMIT 1
+            """
+        ).fetchone()
+        if equipment is None:
+            raise RuntimeError("Data simulasi tidak dapat dibuat tanpa stok alat.")
+        seed_demo_accounts(connection)
+
+        for index, (start, due, status, cancellation_note) in enumerate(
+            entries, start=1
+        ):
+            customer_name = f"Penyewa Simulasi {index:02d}"
+            customer_phone = f"SIMULASI-{index:04d}"
+            connection.execute(
+                """
+                INSERT INTO customers (name, address, phone)
+                VALUES (?, ?, ?)
+                ON CONFLICT(phone) DO NOTHING
+                """,
+                (
+                    customer_name,
+                    "Alamat contoh, bukan alamat nyata",
+                    customer_phone,
+                ),
+            )
+            customer = connection.execute(
+                "SELECT id FROM customers WHERE phone = ?", (customer_phone,)
+            ).fetchone()
+            transaction_code = next_business_code(
+                connection, "rental_transactions", "TRX", 6
+            )
+            transaction_id = business_id_from_code(transaction_code, "TRX")
+            quantity = 1
+            subtotal = equipment["daily_rate"] * rental_days(start, due) * quantity
+            cancelled_at = now if status == "Dibatalkan" else None
+            created_at = datetime.combine(start, datetime.min.time()).isoformat()
+            connection.execute(
+                """
+                INSERT INTO rental_transactions (
+                    id, code, customer_id, customer_name, customer_address,
+                    customer_phone, rent_date, due_date, total, status,
+                    returned_at, cancelled_at, cancellation_note, created_by,
+                    cancelled_by, fine, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    transaction_id,
+                    transaction_code,
+                    customer["id"],
+                    customer_name,
+                    "Alamat contoh, bukan alamat nyata",
+                    customer_phone,
+                    start.isoformat(),
+                    due.isoformat(),
+                    subtotal,
+                    status,
+                    due.isoformat() if status == "Selesai" else None,
+                    cancelled_at,
+                    cancellation_note,
+                    "SIMULASI",
+                    "SIMULASI" if status == "Dibatalkan" else "",
+                    created_at,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO rental_details
+                    (transaction_id, equipment_id, quantity, daily_rate, subtotal)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    transaction_id,
+                    equipment["id"],
+                    quantity,
+                    equipment["daily_rate"],
+                    subtotal,
+                ),
+            )
+            available_units = get_available_equipment_unit_ids(
+                connection, equipment["id"], start, due
+            )
+            if not available_units:
+                raise RuntimeError(
+                    "Stok contoh tidak cukup untuk membuat jadwal simulasi."
+                )
+            unit_id = available_units[0]
+            connection.execute(
+                """
+                INSERT INTO rental_unit_details (transaction_id, equipment_unit_id)
+                VALUES (?, ?)
+                """,
+                (transaction_id, unit_id),
+            )
+            if status == "Selesai":
+                connection.execute(
+                    """
+                    INSERT INTO rental_unit_returns
+                        (transaction_id, equipment_unit_id, returned_at, fine)
+                    VALUES (?, ?, ?, 0)
+                    """,
+                    (transaction_id, unit_id, due.isoformat()),
+                )
+            payment_amount = (
+                subtotal
+                if status in {"Selesai", "Dibatalkan"}
+                else minimum_down_payment(subtotal)
+            )
+            connection.execute(
+                """
+                INSERT INTO rental_payments
+                    (transaction_id, kind, amount, paid_at, method, note)
+                VALUES (?, 'Pembayaran', ?, ?, 'Tunai', 'Data simulasi')
+                """,
+                (transaction_id, payment_amount, start.isoformat()),
+            )
+            connection.execute(
+                """
+                INSERT INTO audit_log
+                    (actor_user_id, action, entity_type, entity_id, details, created_at)
+                VALUES (NULL, 'buat transaksi', 'rental', ?, ?, ?)
+                """,
+                (str(transaction_id), transaction_code, created_at),
+            )
+            if status == "Dibatalkan":
+                connection.execute(
+                    """
+                    INSERT INTO audit_log
+                        (actor_user_id, action, entity_type, entity_id, details, created_at)
+                    VALUES (NULL, 'batalkan transaksi', 'rental', ?, ?, ?)
+                    """,
+                    (str(transaction_id), cancellation_note, now),
+                )
+
+        connection.execute(
+            """
+            INSERT INTO app_settings (key, value)
+            VALUES ('simulation_seed_version', 'uas-2026-v1')
+            """
+        )
+    return True
 
 
 def rental_days(start: date, due: date) -> int:
@@ -1283,7 +1678,13 @@ def sync_equipment_units(
         )
 
 
-def save_stock_receipt(received_at: date, note: str, quantities: dict[int, int]) -> str:
+def save_stock_receipt(
+    received_at: date,
+    note: str,
+    quantities: dict[int, int],
+    actor_role: str | None = None,
+) -> str:
+    require_operational_role(actor_role)
     if received_at > date.today():
         raise ValueError("Tanggal barang masuk tidak boleh di masa depan.")
     if not note.strip():
@@ -1790,8 +2191,7 @@ def load_transactions() -> list[DatabaseRow]:
 def cancel_transaction(
     transaction_id: int, note: str, actor_role: str | None = None
 ) -> None:
-    if actor_role != "Admin":
-        raise ValueError("Hanya Admin yang dapat membatalkan transaksi.")
+    require_kepala_role(actor_role)
     cancellation_note = note.strip()
     if not cancellation_note:
         raise ValueError("Alasan pembatalan wajib diisi.")
@@ -1815,12 +2215,14 @@ def cancel_transaction(
         connection.execute(
             """
             UPDATE rental_transactions
-            SET status = 'Dibatalkan', cancelled_at = ?, cancellation_note = ?
+            SET status = 'Dibatalkan', cancelled_at = ?, cancellation_note = ?,
+                cancelled_by = ?
             WHERE id = ?
             """,
             (
                 datetime.now().isoformat(timespec="seconds"),
                 cancellation_note,
+                current_username() or actor_role or "Tidak diketahui",
                 transaction_id,
             ),
         )
@@ -2265,7 +2667,434 @@ def render_page_heading(title: str, subtitle: str) -> None:
 
 
 def render_dashboard() -> None:
-    render_dashboard_content()
+    if is_owner():
+        render_owner_dashboard()
+    elif current_role() in {"Petugas", "Kepala"}:
+        render_dashboard_content()
+    else:
+        st.error("Silakan masuk dengan akun yang aktif.")
+
+
+def previous_month_period(start: date, end: date) -> tuple[date, date]:
+    if start.day != 1 or end < start:
+        raise ValueError("Periode harus dimulai pada tanggal pertama bulan.")
+    this_month_end = (
+        (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        - timedelta(days=1)
+    )
+    if end > this_month_end:
+        raise ValueError("Tanggal akhir periode berada di luar bulan terpilih.")
+
+    previous_month_end = start - timedelta(days=1)
+    previous_month_start = previous_month_end.replace(day=1)
+    is_full_month = end == this_month_end
+    comparison_end = (
+        previous_month_end
+        if is_full_month
+        else previous_month_start.replace(
+            day=min(end.day, previous_month_end.day)
+        )
+    )
+    return previous_month_start, comparison_end
+
+
+def active_period_transactions(
+    transactions: list[DatabaseRow], start: date, end: date
+) -> list[DatabaseRow]:
+    return [
+        row
+        for row in filter_transactions_by_period(transactions, start, end)
+        if row["status"] != "Dibatalkan"
+    ]
+
+
+def summarize_rentals(detail_rows: list[DatabaseRow]) -> dict[str, int]:
+    return {
+        "count": len({int(row["transaction_id"]) for row in detail_rows}),
+        "rental_value": sum(int(row["subtotal"]) for row in detail_rows),
+    }
+
+
+def owner_report_csv(detail_rows: list[DatabaseRow]) -> str:
+    columns = (
+        "Kode transaksi",
+        "Tanggal sewa",
+        "Tanggal kembali",
+        "Penyewa simulasi",
+        "Kode alat",
+        "Nama alat",
+        "Kategori",
+        "Jumlah unit",
+        "Subtotal nonbatal (Rp)",
+        "Status",
+    )
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=columns)
+    writer.writeheader()
+    for row in detail_rows:
+        writer.writerow(
+            {
+                "Kode transaksi": row["code"],
+                "Tanggal sewa": row["rent_date"],
+                "Tanggal kembali": row["due_date"],
+                "Penyewa simulasi": row["customer_name"],
+                "Kode alat": row["equipment_code"],
+                "Nama alat": row["equipment_name"],
+                "Kategori": row["category"],
+                "Jumlah unit": int(row["quantity"]),
+                "Subtotal nonbatal (Rp)": int(row["subtotal"]),
+                "Status": transaction_status(row),
+            }
+        )
+    return buffer.getvalue()
+
+
+def load_owner_detail_rows(transaction_ids: list[int]) -> list[DatabaseRow]:
+    if not transaction_ids:
+        return []
+    placeholders = ", ".join("?" for _ in transaction_ids)
+    with connect_db() as connection:
+        return connection.execute(
+            f"""
+            SELECT t.id AS transaction_id, t.code, t.customer_name,
+                   t.rent_date, t.due_date, t.status,
+                   e.code AS equipment_code, e.equipment_name,
+                   c.name AS category, d.quantity, d.subtotal
+            FROM rental_details d
+            JOIN rental_transactions t ON t.id = d.transaction_id
+            JOIN equipment e ON e.id = d.equipment_id
+            JOIN categories c ON c.id = e.category_id
+            WHERE d.transaction_id IN ({placeholders})
+            ORDER BY t.rent_date, t.code, e.equipment_name
+            """,
+            tuple(transaction_ids),
+        ).fetchall()
+
+
+def rank_equipment(detail_rows: list[DatabaseRow]) -> list[dict[str, object]]:
+    totals: dict[str, dict[str, object]] = {}
+    for row in detail_rows:
+        equipment_code = row["equipment_code"]
+        item = totals.setdefault(
+            equipment_code,
+            {
+                "code": equipment_code,
+                "equipment_name": row["equipment_name"],
+                "category": row["category"],
+                "rented_units": 0,
+                "rental_value": 0,
+            },
+        )
+        item["rented_units"] = int(item["rented_units"]) + int(row["quantity"])
+        item["rental_value"] = int(item["rental_value"]) + int(row["subtotal"])
+    return sorted(
+        totals.values(),
+        key=lambda item: (
+            -int(item["rented_units"]),
+            -int(item["rental_value"]),
+            str(item["equipment_name"]),
+        ),
+    )[:10]
+
+
+def load_owner_dashboard_data(
+    start: date,
+    end: date,
+    today: date | None = None,
+    actor_role: str | None = None,
+) -> dict[str, object]:
+    require_owner_role(actor_role)
+    comparison_start, comparison_end = previous_month_period(start, end)
+    today = today or date.today()
+    all_transactions = load_transactions()
+    period_transactions = active_period_transactions(all_transactions, start, end)
+    comparison_transactions = active_period_transactions(
+        all_transactions, comparison_start, comparison_end
+    )
+    period_ids = [int(row["id"]) for row in period_transactions]
+    comparison_ids = [int(row["id"]) for row in comparison_transactions]
+    period_detail_rows = load_owner_detail_rows(period_ids)
+    comparison_detail_rows = load_owner_detail_rows(comparison_ids)
+    ranking = rank_equipment(period_detail_rows)
+
+    active_today = [
+        row
+        for row in all_transactions
+        if row["status"] not in {"Dibatalkan", "Selesai"}
+    ]
+    overdue = [
+        row
+        for row in active_today
+        if date.fromisoformat(row["due_date"]) < today
+    ]
+    stock_summary = load_stock_summary(today)
+    with connect_db() as connection:
+        unit_count = int(
+            connection.execute(
+                "SELECT COALESCE(SUM(stock), 0) FROM equipment"
+            ).fetchone()[0]
+        )
+
+    return {
+        "comparison_start": comparison_start,
+        "comparison_end": comparison_end,
+        "period_transactions": period_transactions,
+        "comparison_transactions": comparison_transactions,
+        "period_detail_rows": period_detail_rows,
+        "comparison_detail_rows": comparison_detail_rows,
+        "period_summary": summarize_rentals(period_detail_rows),
+        "comparison_summary": summarize_rentals(comparison_detail_rows),
+        "ranking": ranking,
+        "overdue": overdue,
+        "available_units": sum(int(item["Sisa tersedia"]) for item in stock_summary),
+        "unit_count": unit_count,
+    }
+
+
+def comparison_delta(current: int, previous: int, unit: str) -> str:
+    if previous == 0:
+        return "Tidak ada data pembanding"
+    difference = current - previous
+    if difference == 0:
+        return f"Tidak berubah dibanding {unit}"
+    sign = "+" if difference > 0 else "-"
+    return f"{sign}{abs(difference):,} {unit}".replace(",", ".")
+
+
+def render_owner_dashboard() -> None:
+    if not is_owner():
+        st.error("Dasbor ini hanya dapat diakses oleh Owner.")
+        return
+    render_page_heading(
+        "Dasbor Owner",
+        "Pantau nilai penyewaan, perlengkapan, dan tindak lanjut operasional.",
+    )
+    today = date.today()
+    month_starts = [
+        (today.replace(day=1) - timedelta(days=day)).replace(day=1)
+        for day in range(0, 730, 28)
+    ]
+    months = sorted(set(month_starts), reverse=True)
+    period_mode = st.radio(
+        "Jenis periode",
+        ("Sampai tanggal setara", "Bulan penuh"),
+        horizontal=True,
+    )
+    selected_month = st.selectbox(
+        "Bulan laporan",
+        months,
+        index=0,
+        format_func=lambda value: f"{MONTH_NAMES_ID[value.month - 1]} {value.year}",
+    )
+    month_end = (
+        (selected_month.replace(day=28) + timedelta(days=4)).replace(day=1)
+        - timedelta(days=1)
+    )
+    period_start = selected_month
+    period_end = (
+        month_end
+        if period_mode == "Bulan penuh"
+        else selected_month.replace(day=min(today.day, month_end.day))
+    )
+    report = load_owner_dashboard_data(
+        period_start, period_end, today, actor_role=current_role()
+    )
+    comparison_start = report["comparison_start"]
+    comparison_end = report["comparison_end"]
+    period_summary = report["period_summary"]
+    comparison_summary = report["comparison_summary"]
+    current_count = int(period_summary["count"])
+    previous_count = int(comparison_summary["count"])
+    current_value = int(period_summary["rental_value"])
+    previous_value = int(comparison_summary["rental_value"])
+
+    st.caption(
+        f"Periode terpilih: {format_date(period_start.isoformat())}–"
+        f"{format_date(period_end.isoformat())}. Pembanding setara: "
+        f"{format_date(comparison_start.isoformat())}–"
+        f"{format_date(comparison_end.isoformat())}."
+    )
+    if not current_count:
+        st.info("Tidak ada transaksi aktif pada periode terpilih.")
+    if not previous_count:
+        st.info(
+            "Tidak ada transaksi aktif pada periode pembanding. "
+            "Persentase perubahan tidak dihitung."
+        )
+
+    metrics = st.columns(4)
+    metrics[0].metric(
+        "Penyewaan tidak batal · periode",
+        f"{current_count} transaksi",
+        comparison_delta(current_count, previous_count, "transaksi"),
+        help="Transaksi selesai dan berjalan dihitung; transaksi batal dikecualikan.",
+    )
+    value_difference = current_value - previous_value
+    value_delta = (
+        "Tidak ada data pembanding"
+        if previous_value == 0
+        else (
+            "Tidak berubah dibanding periode setara"
+            if value_difference == 0
+            else (
+                f"{'+' if value_difference > 0 else '-'}"
+                f"{rupiah(abs(value_difference))} dibanding periode setara"
+            )
+        )
+    )
+    metrics[1].metric(
+        "Nilai sewa tidak batal · periode",
+        rupiah(current_value),
+        value_delta,
+        help="Jumlah subtotal rincian transaksi bukan batal berdasarkan tanggal sewa.",
+    )
+    metrics[2].metric(
+        "Terlambat · kondisi saat ini",
+        f"{len(report['overdue'])} transaksi",
+    )
+    metrics[3].metric(
+        "Unit tersedia · kondisi saat ini",
+        f"{report['available_units']} dari {report['unit_count']} unit",
+    )
+
+    st.subheader("Perbandingan nilai sewa")
+    chart = pd.DataFrame(
+        {
+            "Nilai sewa (Rp)": [previous_value, current_value],
+        },
+        index=["Pembanding setara", "Periode terpilih"],
+    )
+    st.bar_chart(chart, y_label="Nilai sewa (Rupiah)")
+    st.caption(
+        "Sumbu batang dimulai dari nol. Nilai berasal dari transaksi bukan batal "
+        "pada rekap periode yang sama dengan kartu dan CSV."
+    )
+
+    ranking = report["ranking"]
+    st.subheader("Peringkat alat paling sering disewa")
+    if ranking:
+        st.dataframe(
+            [
+                {
+                    "Peringkat": index,
+                    "Kode alat": row["code"],
+                    "Nama alat": row["equipment_name"],
+                    "Kategori": row["category"],
+                    "Unit disewakan": int(row["rented_units"]),
+                    "Nilai sewa (Rp)": int(row["rental_value"]),
+                }
+                for index, row in enumerate(ranking, start=1)
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "Tindak lanjut: cek ketersediaan dan kondisi fisik alat yang paling "
+            "sering disewa sebelum menerima pesanan berikutnya."
+        )
+    else:
+        st.info("Belum ada alat yang disewa pada periode ini.")
+
+    st.subheader("Prioritas operasional saat ini")
+    overdue_rows = sorted(
+        report["overdue"],
+        key=lambda row: (row["due_date"], row["code"]),
+    )
+    if overdue_rows:
+        st.dataframe(
+            [
+                {
+                    "Kode transaksi": row["code"],
+                    "Penyewa simulasi": row["customer_name"],
+                    "Jatuh tempo": format_date(row["due_date"]),
+                    "Hari terlambat": (today - date.fromisoformat(row["due_date"])).days,
+                    "Tindakan": "Hubungi penyewa dan jadwalkan pengembalian",
+                }
+                for row in overdue_rows[:10]
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.success("Tidak ada penyewaan terlambat yang perlu ditindaklanjuti.")
+
+    st.download_button(
+        "Unduh rekap periode CSV",
+        data=owner_report_csv(report["period_detail_rows"]),
+        file_name=f"rekap_owner_{period_start:%Y%m}.csv",
+        mime="text/csv",
+    )
+    st.caption(
+        "CSV berisi rincian transaksi bukan batal periode terpilih; transaksi batal tidak "
+        "masuk perhitungan nilai sewa."
+    )
+
+    with st.expander("Empat pertanyaan uji dasbor"):
+        st.markdown(
+            """
+            - **Siapa dan keputusan apa?** Owner menentukan tindak lanjut armada
+              alat dan penyewaan yang terlambat.
+            - **Apa rumus dan sumber KPI?** Jumlah transaksi berbeda dan jumlah
+              subtotal rincian nonbatal, bersumber dari `rental_transactions`
+              dan `rental_details`; transaksi batal dikecualikan.
+            - **Kapan periodenya?** Bulan penuh dibanding bulan penuh, atau
+              tanggal awal bulan sampai tanggal setara dibanding bulan
+              sebelumnya sampai tanggal yang sama.
+            - **Lalu apa?** Prioritaskan penyewaan terlambat dan alat dengan
+              frekuensi sewa tertinggi; periksa hasilnya pada laporan operasional.
+            """
+        )
+    render_permission_matrix()
+
+
+def render_permission_matrix() -> None:
+    st.subheader("Tentukan izin per tindakan")
+    st.caption("Ringkasan akses untuk akun Petugas, Kepala, dan Owner.")
+    st.dataframe(
+        [
+            {
+                "Tindakan": "Lihat barang, riwayat, dan dasbor operasional",
+                "Petugas": "Boleh",
+                "Kepala": "Boleh",
+                "Owner": "Tidak",
+            },
+            {
+                "Tindakan": "Catat nota masuk atau keluar",
+                "Petugas": "Boleh",
+                "Kepala": "Boleh",
+                "Owner": "Tidak",
+            },
+            {
+                "Tindakan": "Ubah data barang atau batalkan nota",
+                "Petugas": "Tidak",
+                "Kepala": "Boleh",
+                "Owner": "Tidak",
+            },
+            {
+                "Tindakan": "Kelola akun Petugas dan Owner",
+                "Petugas": "Tidak",
+                "Kepala": "Boleh",
+                "Owner": "Tidak",
+            },
+            {
+                "Tindakan": "Buka Dasbor Owner",
+                "Petugas": "Tidak",
+                "Kepala": "Tidak",
+                "Owner": "Boleh",
+            },
+            {
+                "Tindakan": "Ganti sandi sendiri",
+                "Petugas": "Boleh",
+                "Kepala": "Boleh",
+                "Owner": "Boleh",
+            },
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+    st.info(
+        "Owner tidak mewarisi izin Kepala: aksesnya baca-saja untuk data bisnis."
+    )
 
 
 def render_dashboard_content() -> None:
@@ -2363,6 +3192,8 @@ def render_dashboard_content() -> None:
             st.info("Tidak ada perlengkapan yang cocok dengan pencarian.")
     else:
         st.info("Belum ada data alat. Tambahkan perlengkapan pada menu Data alat.")
+    render_permission_matrix()
+
 
 def render_project_identity() -> None:
     with st.expander("Tentang aplikasi & tim pengembang"):
@@ -2420,6 +3251,8 @@ def render_project_identity() -> None:
 
 
 def render_categories() -> None:
+    if not require_kepala_access():
+        return
     st.markdown('<div class="section-heading">Kategori alat</div>', unsafe_allow_html=True)
     st.markdown('<p class="section-description">Kelompokkan perlengkapan camping agar inventaris lebih rapi.</p>', unsafe_allow_html=True)
     def load_categories() -> list[DatabaseRow]:
@@ -2444,17 +3277,24 @@ def render_categories() -> None:
                         category_code = next_business_code(
                             connection, "categories", "KAT"
                         )
+                        category_id = business_id_from_code(category_code, "KAT")
                         connection.execute(
                             """
                             INSERT INTO categories (id, code, name, description)
                             VALUES (?, ?, ?, ?)
                             """,
                             (
-                                business_id_from_code(category_code, "KAT"),
+                                category_id,
                                 category_code,
                                 name.strip(),
                                 description.strip(),
                             ),
+                        )
+                        record_audit(
+                            connection,
+                            "tambah kategori",
+                            "category",
+                            category_id,
                         )
                     categories = load_categories()
                     st.success("Kategori berhasil ditambahkan.")
@@ -2497,6 +3337,13 @@ def render_categories() -> None:
                             "UPDATE categories SET name = ?, description = ? WHERE id = ?",
                             (new_name.strip(), new_description.strip(), selected_id),
                         )
+                        if cursor.rowcount == 1:
+                            record_audit(
+                                connection,
+                                "ubah kategori",
+                                "category",
+                                selected_id,
+                            )
                     if cursor.rowcount != 1:
                         st.error("Kategori tidak ditemukan, perubahan tidak disimpan.")
                     else:
@@ -2531,6 +3378,12 @@ def render_categories() -> None:
                     connection.execute(
                         "DELETE FROM categories WHERE id = ?", (selected_id,)
                     )
+                    record_audit(
+                        connection,
+                        "hapus kategori",
+                        "category",
+                        selected_id,
+                    )
                 st.success("Kategori berhasil dihapus.")
                 st.rerun()
             except (sqlite3.IntegrityError, psycopg.IntegrityError):
@@ -2538,6 +3391,8 @@ def render_categories() -> None:
 
 
 def render_equipment() -> None:
+    if not require_kepala_access():
+        return
     st.markdown('<div class="section-heading">Perlengkapan camping</div>', unsafe_allow_html=True)
     st.markdown(
         '<p class="section-description">Kelola data alat dan tarif. '
@@ -2602,6 +3457,13 @@ def render_equipment() -> None:
                         )
                         sync_equipment_units(
                             connection, equipment_id, int(stock)
+                        )
+                        record_audit(
+                            connection,
+                            "tambah alat",
+                            "equipment",
+                            equipment_id,
+                            equipment_name.strip(),
                         )
                     st.success("Alat berhasil ditambahkan.")
                     st.rerun()
@@ -2703,6 +3565,13 @@ def render_equipment() -> None:
                                 selected_id,
                             ),
                         )
+                        record_audit(
+                            connection,
+                            "ubah alat",
+                            "equipment",
+                            selected_id,
+                            new_equipment_name.strip(),
+                        )
                     st.success("Data alat berhasil diperbarui.")
                     st.rerun()
                 except ValueError as error:
@@ -2722,6 +3591,12 @@ def render_equipment() -> None:
                     connection.execute(
                         "DELETE FROM equipment WHERE id = ?", (selected_id,)
                     )
+                    record_audit(
+                        connection,
+                        "hapus alat",
+                        "equipment",
+                        selected_id,
+                    )
                 st.success("Alat berhasil dihapus.")
                 st.rerun()
             except (sqlite3.IntegrityError, psycopg.IntegrityError):
@@ -2729,6 +3604,10 @@ def render_equipment() -> None:
 
 
 def render_stock_receipts() -> None:
+    if current_role() not in {"Petugas", "Kepala"}:
+        st.error("Pencatatan barang masuk hanya dapat diakses oleh Petugas atau Kepala.")
+        return
+    st.subheader("Catat barang masuk")
     with connect_db() as connection:
         equipment = connection.execute(
             "SELECT id, code, equipment_name, stock FROM equipment "
@@ -2765,7 +3644,9 @@ def render_stock_receipts() -> None:
         )
     if submitted:
         try:
-            code = save_stock_receipt(received_at, note, quantities)
+            code = save_stock_receipt(
+                received_at, note, quantities, actor_role=current_role()
+            )
             st.success(f"Barang masuk {code} berhasil dicatat dan stok diperbarui.")
             st.rerun()
         except ValueError as error:
@@ -2794,7 +3675,44 @@ def render_stock_receipts() -> None:
 
 
 def render_inventory() -> None:
-    if not require_admin_access():
+    if current_role() == "Petugas":
+        render_page_heading(
+            "Inventaris",
+            "Lihat data alat dan catat barang masuk tanpa mengubah data inventaris.",
+        )
+        with connect_db() as connection:
+            equipment = connection.execute(
+                """
+                SELECT e.code, e.equipment_name, c.name AS category_name,
+                       e.stock, e.daily_rate
+                FROM equipment e
+                JOIN categories c ON c.id = e.category_id
+                ORDER BY c.name, e.equipment_name
+                """
+            ).fetchall()
+        st.dataframe(
+            [
+                {
+                    "Kode": row["code"],
+                    "Nama alat": row["equipment_name"],
+                    "Kategori": row["category_name"],
+                    "Stok": row["stock"],
+                    "Tarif per hari": rupiah(row["daily_rate"]),
+                }
+                for row in equipment
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+        with st.expander("Lihat status setiap unit"):
+            st.dataframe(
+                load_equipment_unit_rows(date.today()),
+                hide_index=True,
+                width="stretch",
+            )
+        render_stock_receipts()
+        return
+    if not require_kepala_access():
         return
     render_page_heading(
         "Inventaris",
@@ -2813,22 +3731,26 @@ def render_inventory() -> None:
 
 
 def render_user_management() -> None:
-    if not require_admin_access():
+    if not require_kepala_access():
         return
     render_page_heading(
         "Pengguna & audit",
-        "Kelola akun Admin dan riwayat tindakan pada sistem.",
+        "Kelola akun Petugas dan Owner serta riwayat tindakan pada sistem.",
     )
     with st.container(key="page_panel_user_create"):
-        st.subheader("Buat akun Admin")
+        st.subheader("Buat akun Petugas atau Owner")
         with st.form("create_user_account"):
             username = st.text_input("Username baru")
             password = st.text_input("Password awal", type="password")
+            role = st.selectbox("Peran", ("Petugas", "Owner"))
             submitted = st.form_submit_button("Buat akun", type="primary")
         if submitted:
             try:
                 create_user_account(
-                    username, password, st.session_state["role"]
+                    username,
+                    password,
+                    role,
+                    actor_role=current_role(),
                 )
                 st.success(f"Akun {username.strip().lower()} berhasil dibuat.")
                 st.rerun()
@@ -2844,6 +3766,7 @@ def render_user_management() -> None:
             [
                 {
                     "Username": user["username"],
+                    "Peran": user["role"],
                     "Status": "Aktif" if user["is_active"] else "Nonaktif",
                     "Dibuat": user["created_at"],
                 }
@@ -2918,7 +3841,7 @@ def render_user_management() -> None:
 
 
 def render_customers() -> None:
-    if not require_admin_access():
+    if not require_kepala_access():
         return
     render_page_heading(
         "Identitas penyewa",
@@ -2997,6 +3920,12 @@ def render_customers() -> None:
                                 selected_id,
                             ),
                         )
+                        record_audit(
+                            connection,
+                            "ubah identitas penyewa",
+                            "customer",
+                            selected_id,
+                        )
                     st.success("Identitas penyewa berhasil diperbarui.")
                     st.rerun()
                 except (sqlite3.IntegrityError, psycopg.IntegrityError):
@@ -3010,6 +3939,12 @@ def render_customers() -> None:
                 with connect_db() as connection:
                     connection.execute(
                         "DELETE FROM customers WHERE id = ?", (selected_id,)
+                    )
+                    record_audit(
+                        connection,
+                        "hapus identitas penyewa",
+                        "customer",
+                        selected_id,
                     )
                 st.success("Identitas penyewa berhasil dihapus.")
                 st.rerun()
@@ -3027,7 +3962,9 @@ def save_rental(
     initial_payment: int,
     payment_method: str,
     payment_type: str = "DP",
+    actor_role: str | None = None,
 ) -> str:
+    require_operational_role(actor_role)
     if due < start:
         raise ValueError("Tanggal kembali tidak boleh lebih awal dari tanggal sewa.")
     if not quantities:
@@ -3111,8 +4048,8 @@ def save_rental(
             """
             INSERT INTO rental_transactions (
                 id, code, customer_id, customer_name, customer_address, customer_phone,
-                rent_date, due_date, total, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aktif', ?)
+                rent_date, due_date, total, status, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aktif', ?, ?)
             """,
             (
                 transaction_id,
@@ -3124,6 +4061,7 @@ def save_rental(
                 start.isoformat(),
                 due.isoformat(),
                 total,
+                current_username() or actor_role or "Tidak diketahui",
                 datetime.now().isoformat(timespec="seconds"),
             ),
         )
@@ -3335,6 +4273,7 @@ def render_new_rental() -> None:
                     int(initial_payment),
                     initial_payment_method,
                     payment_type,
+                    actor_role=current_role(),
                 )
                 st.session_state.last_saved_rental = code
                 st.session_state.last_rental_payment_amount = int(initial_payment)
@@ -3378,8 +4317,12 @@ def load_transaction_unit_rows(transaction_id: int) -> list[DatabaseRow]:
 
 
 def return_transaction_units(
-    transaction_id: int, unit_ids: Iterable[int], actual_return: date
+    transaction_id: int,
+    unit_ids: Iterable[int],
+    actual_return: date,
+    actor_role: str | None = None,
 ) -> int:
+    require_operational_role(actor_role)
     selected_ids = list(dict.fromkeys(unit_ids))
     if not selected_ids:
         raise ValueError("Pilih setidaknya satu unit yang dikembalikan.")
@@ -3485,10 +4428,14 @@ def return_transaction_units(
     return sum(row[3] for row in fine_by_unit)
 
 
-def return_transaction(transaction: DatabaseRow, actual_return: date) -> int:
+def return_transaction(
+    transaction: DatabaseRow, actual_return: date, actor_role: str | None = None
+) -> int:
     units = load_transaction_unit_rows(transaction["id"])
     pending_ids = [unit["id"] for unit in units if unit["returned_at"] is None]
-    return return_transaction_units(transaction["id"], pending_ids, actual_return)
+    return return_transaction_units(
+        transaction["id"], pending_ids, actual_return, actor_role=actor_role
+    )
 
 
 def render_transaction_details(transaction: DatabaseRow) -> None:
@@ -3508,8 +4455,15 @@ def render_transaction_details(transaction: DatabaseRow) -> None:
         total_col.metric("Total sewa", rupiah(transaction["total"]))
         st.caption(
             f'{transaction["customer_phone"]} · {transaction["customer_address"]} · '
-            f'Status: {transaction_status(transaction)}'
+            f'Status: {transaction_status(transaction)} · '
+            f'Pembuat: {transaction["created_by"] or "Tidak tercatat"}'
         )
+        if transaction["status"] == "Dibatalkan":
+            st.warning(
+                f'Dibatalkan oleh {transaction["cancelled_by"] or "Tidak tercatat"} '
+                f'pada {format_date(transaction["cancelled_at"])}. '
+                f'Alasan: {transaction["cancellation_note"]}'
+            )
         details = load_transaction_details(transaction_id)
         st.dataframe(
             [
@@ -3621,7 +4575,9 @@ def record_payment(
     paid_at: date,
     method: str,
     note: str,
+    actor_role: str | None = None,
 ) -> int:
+    require_operational_role(actor_role)
     allowed_kinds = {"Pembayaran", "Uang jaminan", "Pengembalian jaminan"}
     if kind not in allowed_kinds:
         raise ValueError("Jenis pencatatan pembayaran tidak valid.")
@@ -3812,6 +4768,7 @@ def render_payment_tracking(transaction: DatabaseRow) -> None:
                     paid_at,
                     method,
                     record_note,
+                    actor_role=current_role(),
                 )
                 st.session_state["last_saved_payment_id"] = payment_id
                 if full_settlement:
@@ -4121,6 +5078,7 @@ def rental_receipt_details(transaction: DatabaseRow) -> list[tuple[str, str]]:
         ("Tanggal sewa", format_date(transaction["rent_date"])),
         ("Rencana kembali", format_date(transaction["due_date"])),
         ("Status", transaction_status(transaction)),
+        ("Dibuat oleh", transaction["created_by"] or "Tidak tercatat"),
         ("", ""),
         ("Rincian perlengkapan", ""),
     ]
@@ -4128,6 +5086,7 @@ def rental_receipt_details(transaction: DatabaseRow) -> list[tuple[str, str]]:
         fields.extend(
             [
                 ("Tanggal dibatalkan", format_date(transaction["cancelled_at"])),
+                ("Dibatalkan oleh", transaction["cancelled_by"] or "Tidak tercatat"),
                 ("Alasan pembatalan", transaction["cancellation_note"]),
             ]
         )
@@ -4185,6 +5144,9 @@ def payment_receipt_details(
 
 
 def render_transactions() -> None:
+    if current_role() not in {"Petugas", "Kepala"}:
+        st.error("Laporan hanya dapat diakses oleh Petugas atau Kepala.")
+        return
     render_page_heading(
         "Laporan",
         "Telusuri riwayat penyewaan, status, dan rincian perlengkapan.",
@@ -4264,6 +5226,12 @@ def render_transactions() -> None:
             "Sisa tagihan": rupiah(
                 max(0, row["total"] + row["fine"] - row["payment_total"])
             ),
+            "Pembuat": row["created_by"] or "Tidak tercatat",
+            "Pembatal": row["cancelled_by"] or "—",
+            "Waktu pembatalan": (
+                format_date(row["cancelled_at"]) if row["cancelled_at"] else "—"
+            ),
+            "Alasan pembatalan": row["cancellation_note"] or "—",
             "Status": transaction_status(row),
             "Status pembayaran": report_payment_status(
                 row["payment_total"], row["total"], row["fine"]
@@ -4293,6 +5261,12 @@ def render_transactions() -> None:
                     "Tagihan": rupiah(row["total"] + row["fine"]),
                     "Metode pembayaran": row["payment_methods"] or "—",
                     "Nominal dibayar": rupiah(row["payment_total"]),
+                    "Pembuat": row["created_by"] or "Tidak tercatat",
+                    "Pembatal": row["cancelled_by"] or "—",
+                    "Waktu pembatalan": (
+                        format_date(row["cancelled_at"]) if row["cancelled_at"] else "—"
+                    ),
+                    "Alasan pembatalan": row["cancellation_note"] or "—",
                     "Sisa tagihan": rupiah(
                         max(0, row["total"] + row["fine"] - row["payment_total"])
                     ),
@@ -4367,7 +5341,7 @@ def render_transactions() -> None:
                 f"Transaksi dibatalkan pada {format_date(transaction['cancelled_at'])}. "
                 f"Alasan: {transaction['cancellation_note']}"
             )
-        elif transaction["status"] != "Selesai" and is_admin():
+        elif transaction["status"] != "Selesai" and is_kepala():
             with st.expander("Batalkan transaksi", expanded=False):
                 can_cancel = (
                     date.fromisoformat(transaction["rent_date"]) > date.today()
@@ -4521,7 +5495,10 @@ def render_returns() -> None:
     if submitted:
         try:
             fine = return_transaction_units(
-                transaction_id, selected_unit_ids, actual_return
+                transaction_id,
+                selected_unit_ids,
+                actual_return,
+                actor_role=current_role(),
             )
             st.success(
                 f"{len(selected_unit_ids)} unit berhasil dikembalikan. "
@@ -4534,6 +5511,9 @@ def render_returns() -> None:
 
 
 def render_rental_workflow() -> None:
+    if current_role() not in {"Petugas", "Kepala"}:
+        st.error("Transaksi hanya dapat diakses oleh Petugas atau Kepala.")
+        return
     render_page_heading(
         "Transaksi",
         "Catat penyewaan, pembayaran, dan pengembalian alat dalam satu menu.",
@@ -4585,11 +5565,11 @@ def main() -> None:
     add_page_style()
     database_url = get_database_url()
     try:
-        init_db()
+        init_db(seed_simulation=True)
     except (psycopg.Error, sqlite3.Error, RuntimeError) as error:
         st.error(f"Inisialisasi database gagal: {error}")
         st.stop()
-    if not authenticate_admin():
+    if not authenticate_user_session():
         return
 
     if not database_url:
@@ -4610,15 +5590,21 @@ def main() -> None:
             """,
             unsafe_allow_html=True,
         )
-        pages = [
-            "Ringkasan",
-            "Inventaris",
-            "Identitas penyewa",
-            "Transaksi",
-            "Laporan",
-            "Pengguna & audit",
-        ]
-        page = st.session_state.get("main_menu", "Ringkasan")
+        if is_owner():
+            pages = ["Dasbor Owner"]
+        elif current_role() == "Petugas":
+            pages = ["Ringkasan", "Inventaris", "Transaksi", "Laporan"]
+        else:
+            pages = [
+                "Ringkasan",
+                "Inventaris",
+                "Identitas penyewa",
+                "Transaksi",
+                "Laporan",
+                "Pengguna & audit",
+            ]
+        default_page = "Dasbor Owner" if is_owner() else "Ringkasan"
+        page = st.session_state.get("main_menu", default_page)
         if page in {"Data alat", "Kategori alat"}:
             page = "Inventaris"
             st.session_state["main_menu"] = page
@@ -4626,7 +5612,7 @@ def main() -> None:
             page = "Transaksi"
             st.session_state["main_menu"] = page
         if page not in pages:
-            page = "Ringkasan"
+            page = default_page
             st.session_state["main_menu"] = page
         for menu_page in pages:
             st.button(
@@ -4657,7 +5643,9 @@ def main() -> None:
             )
 
     with st.container(key="app_surface"):
-        if page == "Ringkasan":
+        if page == "Dasbor Owner":
+            render_owner_dashboard()
+        elif page == "Ringkasan":
             render_dashboard()
         elif page == "Inventaris":
             render_inventory()

@@ -1,3 +1,4 @@
+import csv
 import sqlite3
 import unittest
 from datetime import date, timedelta
@@ -6,7 +7,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import app
+from streamlit.testing.v1 import AppTest
 from app import available_stock, calculate_fine, rental_days
+
+
+def render_owner_dashboard_for_app_test():
+    import app as project
+
+    project.render_owner_dashboard()
 
 
 class RentalCalculationTests(unittest.TestCase):
@@ -48,6 +56,40 @@ class RentalCalculationTests(unittest.TestCase):
             app.filter_transactions_by_period(
                 [], date(2026, 11, 12), date(2026, 11, 10)
             )
+
+    def test_owner_comparison_period_matches_full_or_partial_month(self):
+        start = date(2026, 12, 1)
+        self.assertEqual(
+            app.previous_month_period(start, date(2026, 12, 13)),
+            (date(2026, 11, 1), date(2026, 11, 13)),
+        )
+        self.assertEqual(
+            app.previous_month_period(start, date(2026, 12, 31)),
+            (date(2026, 11, 1), date(2026, 11, 30)),
+        )
+
+    def test_owner_comparison_never_invents_percentage_when_baseline_is_zero(self):
+        self.assertEqual(
+            app.comparison_delta(4, 0, "transaksi"),
+            "Tidak ada data pembanding",
+        )
+        self.assertEqual(
+            app.comparison_delta(4, 2, "transaksi"),
+            "+2 transaksi",
+        )
+
+    def test_owner_period_filter_excludes_cancelled_transactions(self):
+        today = date.today()
+        transactions = [
+            {"id": 1, "rent_date": today.isoformat(), "status": "Dibatalkan"},
+            {"id": 2, "rent_date": today.isoformat(), "status": "Selesai"},
+        ]
+
+        selected = app.active_period_transactions(
+            transactions, today.replace(day=1), today
+        )
+
+        self.assertEqual([row["id"] for row in selected], [2])
 
     def test_availability_accounts_for_overlapping_rentals(self):
         bookings = [
@@ -92,7 +134,11 @@ class RentalDatabaseTests(unittest.TestCase):
         self.bootstrap_admin_patch = patch.object(
             app, "bootstrap_admin_credentials", return_value=None
         )
+        self.demo_credentials_patch = patch.object(
+            app, "demo_account_credentials", return_value=()
+        )
         self.bootstrap_admin_patch.start()
+        self.demo_credentials_patch.start()
         app.init_db()
         with app.connect_db() as connection:
             self.equipment_id = connection.execute(
@@ -106,6 +152,7 @@ class RentalDatabaseTests(unittest.TestCase):
 
     def tearDown(self):
         self.bootstrap_admin_patch.stop()
+        self.demo_credentials_patch.stop()
         app.DB_PATH = self.original_db_path
         self.temp_dir.cleanup()
 
@@ -136,7 +183,20 @@ class RentalDatabaseTests(unittest.TestCase):
             initial_payment,
             "Tunai",
             payment_type,
+            actor_role="Petugas",
         )
+
+    def return_transaction(self, transaction, actual_return):
+        return app.return_transaction(transaction, actual_return, actor_role="Petugas")
+
+    def return_transaction_units(self, transaction_id, unit_ids, actual_return):
+        return app.return_transaction_units(
+            transaction_id, unit_ids, actual_return, actor_role="Petugas"
+        )
+
+    def record_payment(self, *args, **kwargs):
+        kwargs.setdefault("actor_role", "Petugas")
+        return app.record_payment(*args, **kwargs)
 
     def test_stock_receipt_updates_inventory_units_and_history(self):
         with app.connect_db() as connection:
@@ -145,7 +205,10 @@ class RentalDatabaseTests(unittest.TestCase):
             ).fetchone()["stock"]
 
         receipt_code = app.save_stock_receipt(
-            date.today(), "Nota pembelian 001", {self.equipment_id: 3}
+            date.today(),
+            "Nota pembelian 001",
+            {self.equipment_id: 3},
+            actor_role="Petugas",
         )
 
         with app.connect_db() as connection:
@@ -166,9 +229,23 @@ class RentalDatabaseTests(unittest.TestCase):
         self.assertEqual(receipt_rows[0]["quantity"], 3)
         self.assertEqual(receipt_rows[0]["note"], "Nota pembelian 001")
 
+    def test_kepala_can_also_record_stock_receipt(self):
+        receipt_code = app.save_stock_receipt(
+            date.today(),
+            "Nota pembelian Kepala",
+            {self.equipment_id: 1},
+            actor_role="Kepala",
+        )
+        self.assertEqual(receipt_code, "MSK000001")
+
     def test_stock_receipt_requires_a_note_and_does_not_change_stock(self):
         with self.assertRaises(ValueError):
-            app.save_stock_receipt(date.today(), "  ", {self.equipment_id: 2})
+            app.save_stock_receipt(
+                date.today(),
+                "  ",
+                {self.equipment_id: 2},
+                actor_role="Kepala",
+            )
 
         with app.connect_db() as connection:
             stock = connection.execute(
@@ -180,6 +257,42 @@ class RentalDatabaseTests(unittest.TestCase):
 
         self.assertEqual(stock, 4)
         self.assertEqual(receipts, 0)
+
+    def test_owner_and_petugas_are_denied_server_side_without_data_changes(self):
+        with self.assertRaisesRegex(ValueError, "Petugas atau Kepala"):
+            app.save_rental(
+                "Penyewa Uji",
+                "Alamat Uji",
+                "08123456789",
+                date.today(),
+                date.today(),
+                {self.equipment_id: 1},
+                25000,
+                "Tunai",
+                actor_role="Owner",
+            )
+        with self.assertRaisesRegex(ValueError, "Petugas atau Kepala"):
+            app.save_stock_receipt(
+                date.today(),
+                "Nota pembelian",
+                {self.equipment_id: 1},
+                actor_role="Owner",
+            )
+
+        with app.connect_db() as connection:
+            stock = connection.execute(
+                "SELECT stock FROM equipment WHERE id = ?", (self.equipment_id,)
+            ).fetchone()["stock"]
+            rental_count = connection.execute(
+                "SELECT COUNT(*) FROM rental_transactions"
+            ).fetchone()[0]
+            receipt_count = connection.execute(
+                "SELECT COUNT(*) FROM stock_receipts"
+            ).fetchone()[0]
+
+        self.assertEqual(stock, 4)
+        self.assertEqual(rental_count, 0)
+        self.assertEqual(receipt_count, 0)
 
     def test_first_admin_is_seeded_with_a_password_hash(self):
         bootstrap_password = "initial-admin-password-2026"
@@ -197,7 +310,7 @@ class RentalDatabaseTests(unittest.TestCase):
             ).fetchone()
 
         self.assertIsNotNone(admin)
-        self.assertEqual(admin["role"], "Admin")
+        self.assertEqual(admin["role"], "Kepala")
         self.assertNotEqual(admin["password_hash"], bootstrap_password)
         self.assertTrue(
             app.verify_password_hash(bootstrap_password, admin["password_hash"])
@@ -205,7 +318,7 @@ class RentalDatabaseTests(unittest.TestCase):
 
     def test_user_password_change_and_audit_log(self):
         app.create_user_account(
-            "AdminUji", "admin-password-2026", actor_role="Admin"
+            "AdminUji", "admin-password-2026", actor_role="Kepala"
         )
         admin = next(
             user for user in app.load_user_rows() if user["username"] == "adminuji"
@@ -214,7 +327,7 @@ class RentalDatabaseTests(unittest.TestCase):
             app.create_user_account(
                 "AdminDua",
                 "second-admin-password-2026",
-                actor_role="Admin",
+                actor_role="Kepala",
             )
         second_admin = next(
             user for user in app.load_user_rows() if user["username"] == "admindua"
@@ -245,7 +358,7 @@ class RentalDatabaseTests(unittest.TestCase):
         self.assertFalse(app.verify_password_hash("second-admin-password-2026", stored_hash))
         self.assertTrue(
             any(
-                row["action"] == "buat akun Admin" and row["username"] == "adminuji"
+                row["action"] == "buat akun Petugas" and row["username"] == "adminuji"
                 for row in audit_rows
             )
         )
@@ -255,17 +368,17 @@ class RentalDatabaseTests(unittest.TestCase):
                 for row in audit_rows
             )
         )
-        app.set_user_active(second_admin["id"], False, actor_role="Admin")
+        app.set_user_active(second_admin["id"], False, actor_role="Kepala")
         self.assertIsNone(
             app.authenticate_user("admindua", "new-admin-password-2026")
         )
 
-    def test_only_admin_can_manage_accounts_and_last_admin_is_protected(self):
+    def test_only_kepala_can_manage_accounts_and_last_kepala_is_protected(self):
         app.create_user_account(
-            "adminuji", "admin-password-2026", actor_role="Admin"
+            "adminuji", "admin-password-2026", actor_role="Kepala"
         )
         app.create_user_account(
-            "adminlain", "another-admin-password-2026", actor_role="Admin"
+            "adminlain", "another-admin-password-2026", actor_role="Kepala"
         )
         second_admin = next(
             user for user in app.load_user_rows() if user["username"] == "adminlain"
@@ -274,35 +387,53 @@ class RentalDatabaseTests(unittest.TestCase):
             user for user in app.load_user_rows() if user["username"] == "adminuji"
         )
 
-        with self.assertRaisesRegex(ValueError, "Hanya Admin"):
+        with self.assertRaisesRegex(ValueError, "Hanya Kepala"):
             app.create_user_account(
                 "bukanadmin",
                 "not-an-admin-password-2026",
-                actor_role="NonAdmin",
+                actor_role="Petugas",
             )
-        app.set_user_active(admin["id"], False, actor_role="Admin")
-        with self.assertRaisesRegex(ValueError, "Admin aktif"):
-            app.set_user_active(second_admin["id"], False, actor_role="Admin")
-
-    def test_legacy_non_admin_accounts_are_deactivated_during_migration(self):
-        with app.connect_db() as connection:
-            connection.execute("PRAGMA ignore_check_constraints = ON")
-            connection.execute(
-                """
-                INSERT INTO users (username, password_hash, role, is_active, created_at)
-                VALUES ('oldstaff', 'legacy-hash', 'Petugas', 1, '2026-12-01')
-                """
+        with self.assertRaisesRegex(ValueError, "Petugas atau Owner"):
+            app.create_user_account(
+                "kepalabaru",
+                "new-kepala-password-2026",
+                role="Kepala",
+                actor_role="Kepala",
             )
-            connection.execute("PRAGMA ignore_check_constraints = OFF")
-
-        app.init_db()
-
+        app.set_user_active(admin["id"], False, actor_role="Kepala")
+        with self.assertRaisesRegex(ValueError, "Hanya Kepala"):
+            app.set_user_active(second_admin["id"], False, actor_role="Owner")
         with app.connect_db() as connection:
-            user = connection.execute(
-                "SELECT role, is_active FROM users WHERE username = 'oldstaff'"
-            ).fetchone()
-        self.assertEqual(user["role"], "Admin")
-        self.assertEqual(user["is_active"], 0)
+            connection.executemany(
+                """
+                INSERT INTO users
+                    (username, password_hash, role, is_active, created_at)
+                VALUES (?, 'hash', 'Kepala', 1, '2026-12-01')
+                """,
+                [("kepala1",), ("kepala2",)],
+            )
+            kepala_ids = [
+                row["id"]
+                for row in connection.execute(
+                    "SELECT id FROM users WHERE role = 'Kepala' ORDER BY id"
+                )
+            ]
+        app.set_user_active(kepala_ids[-2], False, actor_role="Kepala")
+        with self.assertRaisesRegex(ValueError, "Kepala aktif"):
+            app.set_user_active(kepala_ids[-1], False, actor_role="Kepala")
+
+    def test_new_roles_can_authenticate_and_owner_cannot_manage_accounts(self):
+        app.create_user_account(
+            "owneruji", "owner-password-2026", role="Owner", actor_role="Kepala"
+        )
+        owner = app.authenticate_user("owneruji", "owner-password-2026")
+        self.assertEqual(owner["role"], "Owner")
+        with self.assertRaisesRegex(ValueError, "Hanya Kepala"):
+            app.create_user_account(
+                "petugasbaru",
+                "petugas-password-2026",
+                actor_role="Owner",
+            )
 
     def test_legacy_role_constraint_is_migrated_without_breaking_audit_links(self):
         with TemporaryDirectory() as temp_dir:
@@ -336,9 +467,12 @@ class RentalDatabaseTests(unittest.TestCase):
                 """
             )
 
-            app.migrate_single_admin_role(connection)
+            app.migrate_multi_role_users(connection)
 
             migrated_user = connection.execute(
+                "SELECT role, is_active FROM users WHERE id = 1"
+            ).fetchone()
+            migrated_staff = connection.execute(
                 "SELECT role, is_active FROM users WHERE id = 2"
             ).fetchone()
             schema = connection.execute(
@@ -352,9 +486,11 @@ class RentalDatabaseTests(unittest.TestCase):
             ).fetchall()
             connection.close()
 
-        self.assertEqual(migrated_user["role"], "Admin")
-        self.assertEqual(migrated_user["is_active"], 0)
-        self.assertNotIn("Petugas", schema)
+        self.assertEqual(migrated_user["role"], "Kepala")
+        self.assertEqual(migrated_user["is_active"], 1)
+        self.assertEqual(migrated_staff["role"], "Petugas")
+        self.assertEqual(migrated_staff["is_active"], 1)
+        self.assertIn("Owner", schema)
         self.assertEqual(audit_actor, 2)
         self.assertEqual(foreign_key_errors, [])
 
@@ -524,13 +660,14 @@ class RentalDatabaseTests(unittest.TestCase):
             row for row in app.load_transactions() if row["code"] == code
         )
         app.cancel_transaction(
-            transaction["id"], "Penyewa membatalkan pesanan", actor_role="Admin"
+            transaction["id"], "Penyewa membatalkan pesanan", actor_role="Kepala"
         )
 
         with app.connect_db() as connection:
             saved = connection.execute(
                 """
-                SELECT status, cancellation_note, cancelled_at
+                SELECT status, cancellation_note, cancelled_at,
+                       created_by, cancelled_by
                 FROM rental_transactions WHERE id = ?
                 """,
                 (transaction["id"],),
@@ -546,6 +683,8 @@ class RentalDatabaseTests(unittest.TestCase):
         self.assertEqual(saved["status"], "Dibatalkan")
         self.assertEqual(saved["cancellation_note"], "Penyewa membatalkan pesanan")
         self.assertTrue(saved["cancelled_at"])
+        self.assertEqual(saved["created_by"], "Petugas")
+        self.assertEqual(saved["cancelled_by"], "Kepala")
         self.assertEqual(payment_count, 1)
         self.assertEqual(detail_count, 1)
         self.assertEqual(
@@ -566,6 +705,165 @@ class RentalDatabaseTests(unittest.TestCase):
             app.filter_payment_transactions(app.load_transactions(), ""), []
         )
 
+    def test_actor_migration_backfills_names_from_transaction_audit(self):
+        app.create_user_account(
+            "petugasuji", "petugas-password-2026", actor_role="Kepala"
+        )
+        app.create_user_account(
+            "kepalauji", "kepala-password-2026", actor_role="Kepala"
+        )
+        users = {row["username"]: row["id"] for row in app.load_user_rows()}
+        start = date.today() + timedelta(days=2)
+        with (
+            patch.object(app, "current_user_id", return_value=users["petugasuji"]),
+            patch.object(app, "current_username", return_value="petugasuji"),
+        ):
+            code = self.make_rental(start, start + timedelta(days=2))
+        transaction = next(
+            row for row in app.load_transactions() if row["code"] == code
+        )
+        with (
+            patch.object(app, "current_user_id", return_value=users["kepalauji"]),
+            patch.object(app, "current_username", return_value="kepalauji"),
+        ):
+            app.cancel_transaction(
+                transaction["id"], "Jadwal simulasi berubah", actor_role="Kepala"
+            )
+        with app.connect_db() as connection:
+            connection.execute(
+                """
+                UPDATE rental_transactions
+                SET created_by = '', cancelled_by = ''
+                WHERE id = ?
+                """,
+                (transaction["id"],),
+            )
+            app.migrate_transaction_actor_columns(connection)
+            saved = connection.execute(
+                "SELECT created_by, cancelled_by FROM rental_transactions WHERE id = ?",
+                (transaction["id"],),
+            ).fetchone()
+
+        self.assertEqual(saved["created_by"], "petugasuji")
+        self.assertEqual(saved["cancelled_by"], "kepalauji")
+
+    def test_fresh_database_gets_idempotent_simulation_across_periods(self):
+        demo_credentials = (
+            ("petugas_demo", "petugas-demo-password-2026", "Petugas"),
+            ("owner_demo", "owner-demo-password-2026", "Owner"),
+        )
+        with patch.object(
+            app, "demo_account_credentials", return_value=demo_credentials
+        ):
+            app.init_db(seed_simulation=True)
+        self.assertFalse(app.seed_simulation_data())
+        transactions = app.load_transactions()
+
+        self.assertGreaterEqual(len(transactions), 7)
+        self.assertTrue(any(row["status"] == "Dibatalkan" for row in transactions))
+        self.assertTrue(any(row["status"] == "Aktif" for row in transactions))
+        rent_months = {
+            row["rent_date"][:7]
+            for row in transactions
+        }
+        self.assertGreaterEqual(len(rent_months), 3)
+        self.assertTrue(
+            all(row["customer_name"].startswith("Penyewa Simulasi") for row in transactions)
+        )
+        demo_users = {
+            row["username"]: row
+            for row in app.load_user_rows()
+            if row["username"] in {"petugas_demo", "owner_demo"}
+        }
+        self.assertEqual(demo_users["petugas_demo"]["role"], "Petugas")
+        self.assertEqual(demo_users["owner_demo"]["role"], "Owner")
+        with app.connect_db() as connection:
+            petugas_hash = connection.execute(
+                "SELECT password_hash FROM users WHERE username = 'petugas_demo'"
+            ).fetchone()["password_hash"]
+        self.assertTrue(
+            app.verify_password_hash("petugas-demo-password-2026", petugas_hash)
+        )
+
+    def test_owner_summary_and_csv_use_the_same_active_transactions(self):
+        app.seed_simulation_data()
+        today = date.today()
+        period_start = today.replace(day=1)
+        report = app.load_owner_dashboard_data(
+            period_start, today, today, actor_role="Owner"
+        )
+        comparison_start, comparison_end = app.previous_month_period(
+            period_start, today
+        )
+        comparison_report = app.load_owner_dashboard_data(
+            comparison_start,
+            comparison_end,
+            today,
+            actor_role="Owner",
+        )
+        active_rows = report["period_transactions"]
+        detail_rows = report["period_detail_rows"]
+        csv_rows = list(csv.DictReader(app.owner_report_csv(detail_rows).splitlines()))
+
+        self.assertTrue(all(row["status"] != "Dibatalkan" for row in active_rows))
+        self.assertEqual(
+            report["period_summary"]["count"],
+            len({row["Kode transaksi"] for row in csv_rows}),
+        )
+        self.assertEqual(
+            report["period_summary"]["rental_value"],
+            sum(int(row["Subtotal nonbatal (Rp)"]) for row in csv_rows),
+        )
+        self.assertEqual(len(report["overdue"]), len(comparison_report["overdue"]))
+        self.assertEqual(report["available_units"], comparison_report["available_units"])
+
+    def test_non_owner_is_denied_owner_dashboard_data_server_side(self):
+        with self.assertRaisesRegex(ValueError, "hanya dapat diakses oleh Owner"):
+            app.load_owner_dashboard_data(
+                date.today().replace(day=1),
+                date.today(),
+                actor_role="Petugas",
+            )
+
+    def test_owner_empty_period_is_zero_and_csv_contains_only_headers(self):
+        app.seed_simulation_data()
+        today = date.today()
+        future_month = (
+            today.replace(day=28) + timedelta(days=4)
+        ).replace(day=1)
+        future_end = (
+            (future_month.replace(day=28) + timedelta(days=4)).replace(day=1)
+            - timedelta(days=1)
+        )
+        report = app.load_owner_dashboard_data(
+            future_month,
+            future_end,
+            today,
+            actor_role="Owner",
+        )
+
+        self.assertEqual(report["period_summary"], {"count": 0, "rental_value": 0})
+        self.assertEqual(
+            len(list(csv.DictReader(app.owner_report_csv([]).splitlines()))),
+            0,
+        )
+
+    def test_owner_dashboard_renders_metrics_chart_and_csv_control(self):
+        app.seed_simulation_data()
+        at = AppTest.from_function(render_owner_dashboard_for_app_test)
+        at.session_state["role"] = "Owner"
+        at.run(timeout=20)
+
+        self.assertEqual(len(at.exception), 0)
+        self.assertEqual(len(at.metric), 4)
+        self.assertTrue(
+            any(button.label == "Unduh rekap periode CSV" for button in at.button)
+            or any(
+                button.label == "Unduh rekap periode CSV"
+                for button in at.get("download_button")
+            )
+        )
+
     def test_cancelling_transaction_requires_reason_and_precedes_rental_date(self):
         today = date.today()
         code = self.make_rental(today, today)
@@ -574,24 +872,50 @@ class RentalDatabaseTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "sebelum tanggal sewa"):
             app.cancel_transaction(
-                transaction["id"], "Batal", actor_role="Admin"
+                transaction["id"], "Batal", actor_role="Kepala"
             )
         with self.assertRaisesRegex(ValueError, "Alasan pembatalan"):
             app.cancel_transaction(
-                transaction["id"] + 999, "  ", actor_role="Admin"
+                transaction["id"] + 999, "  ", actor_role="Kepala"
             )
 
     def test_staff_cannot_cancel_transaction(self):
         today = date.today()
-        code = self.make_rental(today + timedelta(days=2), today + timedelta(days=4))
+        start = today + timedelta(days=2)
+        due = today + timedelta(days=4)
+        code = self.make_rental(start, due)
         transaction = next(
             row for row in app.load_transactions() if row["code"] == code
         )
+        with app.connect_db() as connection:
+            before = connection.execute(
+                """
+                SELECT status, cancelled_at, cancellation_note
+                FROM rental_transactions WHERE id = ?
+                """,
+                (transaction["id"],),
+            ).fetchone()
+        available_before = app.get_available_stock(self.equipment_id, start, due)
 
-        with self.assertRaisesRegex(ValueError, "Hanya Admin"):
-            app.cancel_transaction(
-                transaction["id"], "Tidak bisa", actor_role="NonAdmin"
-            )
+        for role in ("Petugas", "Owner"):
+            with self.assertRaisesRegex(ValueError, "Hanya Kepala"):
+                app.cancel_transaction(
+                    transaction["id"], "Tidak bisa", actor_role=role
+                )
+
+        with app.connect_db() as connection:
+            after = connection.execute(
+                """
+                SELECT status, cancelled_at, cancellation_note
+                FROM rental_transactions WHERE id = ?
+                """,
+                (transaction["id"],),
+            ).fetchone()
+        self.assertEqual(tuple(after), tuple(before))
+        self.assertEqual(
+            app.get_available_stock(self.equipment_id, start, due),
+            available_before,
+        )
 
     def test_saving_rental_requires_and_records_minimum_fifty_percent_down_payment(self):
         today = date.today()
@@ -700,7 +1024,7 @@ class RentalDatabaseTests(unittest.TestCase):
                 "SELECT * FROM rental_transactions WHERE code = ?", (code,)
             ).fetchone()
 
-        fine = app.return_transaction(transaction, today)
+        fine = self.return_transaction(transaction, today)
         self.assertEqual(fine, 20000)
         with app.connect_db() as connection:
             saved = connection.execute(
@@ -727,7 +1051,7 @@ class RentalDatabaseTests(unittest.TestCase):
         ]
 
         self.assertEqual(
-            app.return_transaction_units(transaction["id"], unit_ids[:1], today),
+            self.return_transaction_units(transaction["id"], unit_ids[:1], today),
             20000,
         )
         with app.connect_db() as connection:
@@ -744,7 +1068,7 @@ class RentalDatabaseTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            app.return_transaction_units(transaction["id"], unit_ids[1:], today),
+            self.return_transaction_units(transaction["id"], unit_ids[1:], today),
             40000,
         )
         with app.connect_db() as connection:
@@ -762,7 +1086,7 @@ class RentalDatabaseTests(unittest.TestCase):
         transaction = next(
             row for row in app.load_transactions() if row["code"] == code
         )
-        app.return_transaction(transaction, today)
+        self.return_transaction(transaction, today)
         with app.connect_db() as connection:
             connection.execute("DROP TABLE rental_unit_returns")
 
@@ -779,26 +1103,26 @@ class RentalDatabaseTests(unittest.TestCase):
             row for row in app.load_transactions() if row["code"] == code
         )
         with self.assertRaisesRegex(ValueError, "seluruh sisa tagihan"):
-            app.record_payment(
+            self.record_payment(
                 transaction["id"], "Pembayaran", 1000, today, "QRIS", ""
             )
-        payment_id = app.record_payment(
+        payment_id = self.record_payment(
             transaction["id"], "Pembayaran", 25000, today, "Tunai", "Pelunasan"
         )
         self.assertIsInstance(payment_id, int)
         with self.assertRaisesRegex(ValueError, "melebihi sisa tagihan"):
-            app.record_payment(
+            self.record_payment(
                 transaction["id"], "Pembayaran", 30001, today, "QRIS", ""
             )
         with self.assertRaisesRegex(ValueError, "Metode pembayaran tidak valid"):
-            app.record_payment(
+            self.record_payment(
                 transaction["id"], "Pembayaran", 1000, today, "Transfer", ""
             )
-        app.record_payment(
+        self.record_payment(
             transaction["id"], "Uang jaminan", 10000, today, "Tunai", ""
         )
         with self.assertRaisesRegex(ValueError, "setelah semua unit"):
-            app.record_payment(
+            self.record_payment(
                 transaction["id"],
                 "Pengembalian jaminan",
                 5000,
@@ -807,9 +1131,9 @@ class RentalDatabaseTests(unittest.TestCase):
                 "",
             )
 
-        app.return_transaction(transaction, today)
+        self.return_transaction(transaction, today)
         with self.assertRaisesRegex(ValueError, "seluruh saldo uang jaminan"):
-            app.record_payment(
+            self.record_payment(
                 transaction["id"],
                 "Pengembalian jaminan",
                 5000,
@@ -817,7 +1141,7 @@ class RentalDatabaseTests(unittest.TestCase):
                 "Tunai",
                 "",
             )
-        app.record_payment(
+        self.record_payment(
             transaction["id"],
             "Pengembalian jaminan",
             10000,
@@ -855,7 +1179,7 @@ class RentalDatabaseTests(unittest.TestCase):
             - transaction["payment_total"]
         )
 
-        app.record_payment(
+        self.record_payment(
             transaction["id"],
             "Pembayaran",
             remaining,
@@ -940,7 +1264,7 @@ class RentalDatabaseTests(unittest.TestCase):
             for row in app.load_transactions()
             if row["code"] == completed_code
         )
-        app.return_transaction(completed, today)
+        self.return_transaction(completed, today)
 
         pending_code = self.make_rental(
             today,
@@ -1009,6 +1333,7 @@ class RentalDatabaseTests(unittest.TestCase):
             {self.equipment_id: 1},
             25000,
             "Tunai",
+            actor_role="Petugas",
         )
         transaction = next(
             row for row in app.load_transactions() if row["code"] == code

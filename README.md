@@ -1,6 +1,37 @@
 # INHARA CAMP
 
-Aplikasi administrasi penyewaan alat camping dengan role Admin.
+Pengelolaan penyewaan alat camping perlu mencocokkan stok per unit dengan
+jadwal sewa, pembayaran, dan pengembalian. Tanpa pencatatan terpadu, ketersediaan
+alat, keterlambatan, dan riwayat tindakan lebih sulit dipantau. INHARA CAMP
+menggabungkan proses tersebut dalam aplikasi dengan role Petugas, Kepala, dan
+Owner.
+
+> **URL aplikasi live:** belum tersedia. Setelah deployment berhasil dan diuji,
+> ganti keterangan ini dengan tautan Streamlit Cloud yang bisa dibuka dosen.
+> `http://127.0.0.1` hanya alamat lokal, bukan URL live.
+
+## Anggota kelompok
+
+| Anggota | Peran utama pada proyek |
+|---|---|
+| Iki Hanogi | Koordinasi, integrasi perbaikan UTS, analisis kebutuhan bisnis dan rancangan akses/KPI |
+| Muhammad Aufa Hanif | Skema database, keamanan akun, otorisasi backend, audit transaksi dan seed simulasi |
+| Nadia Khairunnisa | Antarmuka Streamlit, Dasbor Owner, visualisasi, laporan dan ekspor CSV |
+| Rangga Putra Winawan | Pengujian pytest/black-box, dokumentasi pengguna, bukti uji dan persiapan deployment |
+
+## Tiga peran dan akun demo
+
+| Peran | Ringkasan akses | Username demo | Sandi simulasi |
+|---|---|---|---|
+| Petugas | Menjalankan penyewaan, pembayaran, pengembalian, dan melihat data operasional; tidak dapat mengubah master atau membatalkan transaksi. | `petugas_demo` | `PetugasDemo2026!` |
+| Kepala | Memiliki akses Petugas serta mengelola master data, membatalkan transaksi dengan alasan, dan mengelola akun. | `kepala_demo` | `KepalaDemo2026!` |
+| Owner | Membaca Dasbor Owner dan mengunduh rekap periode; tidak dapat mengubah data bisnis. | `owner_demo` | `OwnerDemo2026!` |
+
+Kredensial tersebut khusus untuk aplikasi dan data simulasi publik. Jangan
+gunakan pada aplikasi atau sistem produksi. Akun Petugas/Owner dibuat otomatis
+pada database baru ketika `[demo_accounts]` dikonfigurasi; pada database yang
+sudah berisi transaksi, buat akun demo melalui **Pengguna & audit**.
+
 Fitur meliputi data kategori dan alat, identitas penyewa, ketersediaan stok per
 periode, perhitungan biaya sewa, pengembalian, denda keterlambatan, serta ekspor
 riwayat transaksi ke CSV. Menu **Transaksi** menyediakan tab **Penyewaan**,
@@ -14,11 +45,17 @@ Nota transaksi dan nota untuk setiap pembayaran, uang jaminan, atau
 pengembaliannya dapat diunduh sebagai PDF atau JPG dengan logo INHARA.
 Identitas penyewa juga dapat dikelola
 melalui menu tersendiri, selain dicatat saat membuat penyewaan.
-Admin dapat mengelola akun Admin dan melihat audit trail di menu
-**Pengguna & audit**. Password akun disimpan dalam bentuk hash PBKDF2; Admin
-dapat mengganti password melalui sidebar.
-Audit trail mencatat pembuatan dan pembatalan transaksi, barang masuk,
-pembayaran, pengembalian, serta perubahan akun dan password.
+Petugas dapat mencatat barang masuk, penyewaan, pembayaran, dan pengembalian,
+serta melihat inventaris, ringkasan operasional, dan laporan. Petugas tidak
+dapat mengubah data barang atau membatalkan transaksi. Kepala memiliki seluruh
+akses Petugas, dapat mengelola inventaris dan data penyewa, membatalkan transaksi,
+serta mengelola akun Petugas dan Owner dan audit trail melalui **Pengguna &
+audit**. Owner hanya dapat membuka **Dasbor Owner** yang bersifat baca-saja.
+Setiap pengguna dapat mengganti password akunnya sendiri melalui sidebar.
+Password akun disimpan dalam bentuk hash PBKDF2.
+Audit trail mencatat pembuatan dan pembatalan transaksi, perubahan kategori,
+alat dan identitas penyewa, barang masuk, pembayaran, pengembalian, serta
+perubahan akun dan password.
 
 Status perlengkapan pada menu **Data alat** ditampilkan untuk setiap unit dengan
 kode unik: **Tersedia**, **Akan datang**, **Sedang disewa**, **Terlambat**,
@@ -52,63 +89,132 @@ backup yang dipilih menjadi `inhara_camp.db`.
 
 ## Menjalankan aplikasi
 
+Target Python sesuai modul adalah **Python 3.12**. Dependensi Streamlit
+ditetapkan pada rentang **`>=1.50,<2.0`**; seluruh dependensi aplikasi dan
+pengujian dicatat di `requirements.txt`. Periksa versi terpasang dengan
+`python --version` dan `python -m streamlit --version`.
+Tes otomatis yang sudah tercatat dijalankan dengan Python 3.13.14; pengujian
+ulang pada Python 3.12 tetap perlu dilakukan sebelum menyatakan kompatibilitas
+versi target modul.
+
+### Struktur folder
+
+```text
+INHARA-CAMP/
+├── app.py                         # Aplikasi Streamlit dan logika bisnis
+├── seed_simulation.py             # Pengisi transaksi simulasi multi-periode
+├── test_app.py                    # Tes otomatis pytest
+├── requirements.txt               # Dependensi aplikasi dan pengujian
+├── Logo Inhara.png                # Logo aplikasi
+├── .streamlit/
+│   └── secrets.toml.example       # Contoh Secrets untuk akun demo
+└── docs/
+    ├── 01_erd_dan_kamus_data.md
+    ├── 02_rancangan_akses_dan_dasbor.md
+    ├── 03_hasil_pengujian.md
+    └── 04_panduan_pengguna.md
+```
+
+Database lokal `inhara_camp.db`, Secrets lokal, virtual environment, dan backup
+tidak disimpan di Git.
+
 Simpan `Logo Inhara.png` di folder yang sama dengan `app.py`. Logo digunakan
 pada navigasi dan banner dashboard.
 
 Buat file `.streamlit/secrets.toml` (lokal) atau atur **Secrets** pada pengaturan
-aplikasi Streamlit Cloud. Contoh struktur tersedia di
-`.streamlit/secrets.toml.example`. Bagian `[auth]` hanya digunakan untuk membuat
-akun Admin pertama jika database belum memiliki pengguna. Setel untuk setiap
-database baru (lokal dan cloud), gunakan password awal minimal 12 karakter,
-lalu hapus
-bagian `[auth]` dari Secrets setelah Admin pertama berhasil dibuat pada
-database tersebut. Password selanjutnya dikelola di aplikasi dan hanya hash
-yang disimpan di database. Jangan commit file `secrets.toml`.
-Template hanya berisi konfigurasi login awal untuk SQLite lokal. Untuk
-Streamlit Cloud, tambahkan bagian `[database]` dengan URI Supabase yang valid.
+aplikasi Streamlit Cloud. Contoh khusus demo tersedia di
+`.streamlit/secrets.toml.example`; isinya adalah kredensial publik simulasi,
+bukan untuk produksi. Bagian `[auth]` hanya digunakan untuk membuat akun Kepala
+pertama jika database belum memiliki Kepala aktif. Hapus bagian `[auth]` dari
+Secrets setelah Kepala pertama berhasil dibuat. Password disimpan di database
+hanya sebagai hash. Jangan commit file `secrets.toml`.
+Untuk Streamlit Cloud, salin `[auth]` dan `[demo_accounts]` ke **Secrets**,
+tambahkan `[database]` dengan URI Supabase yang valid, lalu pastikan data demo
+tetap simulasi.
 
 ```toml
 [auth]
-username = "admin"
-password = "GANTI_DENGAN_PASSWORD_KUAT"
+username = "kepala_demo"
+password = "KepalaDemo2026!"
+
+[demo_accounts]
+petugas_username = "petugas_demo"
+petugas_password = "PetugasDemo2026!"
+owner_username = "owner_demo"
+owner_password = "OwnerDemo2026!"
 
 [database]
-url = "postgresql://postgres:KATA_SANDI@HOST:5432/postgres?sslmode=require"
+url = "postgresql://postgres:ISI_PASSWORD@HOST:5432/postgres?sslmode=require"
 ```
 
-Untuk penggunaan lokal, bagian `[database]` boleh dihilangkan agar aplikasi
-menggunakan SQLite. Untuk Streamlit Cloud, buat proyek Supabase dan salin URI
-PostgreSQL dari **Connect** pada dashboard Supabase ke `database.url` di
-pengaturan **Secrets** Streamlit Cloud. Pilih koneksi **Session pooler** bila
-Direct connection tidak dapat dijangkau dari jaringan Streamlit Cloud. Jangan
-menaruh URI atau kata sandi database di kode atau repository.
+Kredensial pada contoh adalah akun demo publik yang hanya boleh dipakai untuk
+data simulasi. Untuk penggunaan lokal, bagian `[database]` boleh dihilangkan
+agar aplikasi menggunakan SQLite. Untuk Streamlit Cloud, masukkan bagian
+`[auth]` dan `[demo_accounts]` pada **Secrets** Streamlit Cloud, lalu buat
+proyek Supabase dan salin URI PostgreSQL dari **Connect** ke `database.url`.
+Pilih koneksi **Session pooler** bila Direct connection tidak dapat dijangkau
+dari jaringan Streamlit Cloud. Jangan menaruh URI database produksi di kode
+atau repository.
 
 ```powershell
 Copy-Item .streamlit\secrets.toml.example .streamlit\secrets.toml
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python --version
+python -m streamlit --version
+python -m pytest -q
+python seed_simulation.py
 python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 Buka `http://127.0.0.1:8501`. Server hanya menerima koneksi dari komputer ini.
-Data disimpan dalam `inhara_camp.db` di folder aplikasi. Login menggunakan satu
-akun Admin awal dari Streamlit Secrets; akun Admin tambahan dapat dibuat melalui
-menu **Pengguna & audit**. Pada Streamlit Cloud, aplikasi memakai PostgreSQL
+Pada clone baru, database belum ada karena file database lokal diabaikan Git.
+Jalankan `python seed_simulation.py` untuk membuat skema dan data simulasi
+multi-periode sebelum menjalankan aplikasi. Jika `inhara_camp.db` sudah ada,
+buat backup terlebih dahulu; jangan menghapus database yang berisi transaksi
+yang ingin dipertahankan.
+Seeder hanya mengisi database yang belum memiliki transaksi dan tidak
+menghapus atau menimpa transaksi yang ada. Saat aplikasi pertama kali
+dijalankan pada database baru, katalog dan transaksi simulasi lintas periode
+dibuat otomatis. Data disimpan dalam `inhara_camp.db` di folder aplikasi.
+Login menggunakan satu
+akun Kepala awal dari Streamlit Secrets; Kepala dapat membuat akun Petugas dan
+Owner melalui menu **Pengguna & audit**. Pada Streamlit Cloud, aplikasi memakai PostgreSQL
 Supabase saat `database.url` tersedia; SQLite lokal
 di lingkungan cloud tidak dijamin bertahan setelah aplikasi dimulai ulang.
-Backup harian otomatis hanya berlaku untuk SQLite lokal. Aktifkan backup
-database Supabase sebelum memakai data operasional.
+Database lama dimigrasikan dengan mengubah role Admin menjadi Kepala tanpa
+menonaktifkan akun Petugas yang sudah ada. Backup harian otomatis hanya berlaku
+untuk SQLite lokal. Aktifkan backup database Supabase sebelum memakai data
+operasional.
 
 ## Pemeriksaan sebelum demo
 
 Untuk pemeriksaan bersih, buat virtual environment baru, install
 `requirements.txt`, siapkan Secrets yang sesuai, lalu jalankan
-`python -m unittest -q` dan aplikasi. Alur demo: login Admin, catat barang
+`python -m pytest -q` dan aplikasi. Alur demo: login Kepala, catat barang
 masuk dan penyewaan, catat pembayaran serta pengembalian, lalu periksa laporan
-dan audit trail. Uji deployment Streamlit Cloud hanya
-setelah menyiapkan PostgreSQL Supabase persisten dan backup database;
+dan audit trail. Owner membaca Dasbor Keputusan Bisnis, membandingkan periode,
+melihat peringkat/prioritas, dan mengunduh CSV. Uji deployment Streamlit Cloud
+hanya setelah menyiapkan PostgreSQL Supabase persisten dan backup database;
 kredensial database tidak disimpan di repository.
+
+Dokumen ERD, rancangan hak akses/dasbor, skenario pengujian, dan panduan
+pengguna berada di `docs/`. Lengkapi hasil aktual dan bukti uji manual pada
+`docs/03_hasil_pengujian.md`, kemudian simpan tangkapan layar di
+`docs/screenshot/`.
+
+## Sumber dan Alat Bantu
+
+- Soal Project UAS Pemrograman Bisnis dan Perancangan Sistem Administrasi,
+  Semester Gasal 2026/2027.
+- [Dokumentasi Streamlit](https://docs.streamlit.io/), [dokumentasi Python](https://docs.python.org/3/),
+  [dokumentasi SQLite](https://www.sqlite.org/docs.html), [dokumentasi Supabase](https://supabase.com/docs),
+  dan [dokumentasi pytest](https://docs.pytest.org/) digunakan sebagai rujukan
+  teknis.
+- GitHub Copilot digunakan sebagai alat bantu untuk peninjauan dan implementasi
+  kode serta dokumentasi; hasilnya tetap perlu diperiksa dan dipahami oleh
+  anggota kelompok.
 
 Saat pertama kali dijalankan, aplikasi menambahkan katalog contoh berisi
 kategori dan perlengkapan camping (tenda, tidur, memasak, penerangan, carrier,

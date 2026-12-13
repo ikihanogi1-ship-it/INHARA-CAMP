@@ -1,8 +1,10 @@
 .venv/
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *.db
 *.sqlite3
 backups/
 .env
 .streamlit/secrets.toml
+*.tmp
