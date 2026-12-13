@@ -13,12 +13,12 @@ Owner.
 
 ## Anggota kelompok
 
-| Anggota | Peran utama pada proyek |
-|---|---|
-| Iki Hanogi | Koordinasi, integrasi perbaikan UTS, analisis kebutuhan bisnis dan rancangan akses/KPI |
-| Muhammad Aufa Hanif | Skema database, keamanan akun, otorisasi backend, audit transaksi dan seed simulasi |
-| Nadia Khairunnisa | Antarmuka Streamlit, Dasbor Owner, visualisasi, laporan dan ekspor CSV |
-| Rangga Putra Winawan | Pengujian pytest/black-box, dokumentasi pengguna, bukti uji dan persiapan deployment |
+| Anggota | NIM | Peran utama pada proyek |
+|---|---|---|
+| Iki Hanogi | 4.52.24.3.13 | Koordinasi, integrasi perbaikan UTS, analisis kebutuhan bisnis dan rancangan akses/KPI |
+| Muhammad Aufa Hanif | 4.52.24.3.17 | Skema database, keamanan akun, otorisasi backend, audit transaksi dan seed simulasi |
+| Nadia Khairunnisa | 4.52.24.3.18 | Antarmuka Streamlit, Dasbor Owner, visualisasi, laporan dan ekspor CSV |
+| Rangga Putra Winawan | 4.52.24.3.23 | Pengujian pytest/black-box, dokumentasi pengguna, bukti uji dan persiapan deployment |
 
 ## Tiga peran dan akun demo
 
