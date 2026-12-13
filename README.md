@@ -6,9 +6,9 @@ alat, keterlambatan, dan riwayat tindakan lebih sulit dipantau. INHARA CAMP
 menggabungkan proses tersebut dalam aplikasi dengan role Petugas, Kepala, dan
 Owner.
 
-> **URL aplikasi live:** belum tersedia. Setelah deployment berhasil dan diuji,
-> ganti keterangan ini dengan tautan Streamlit Cloud yang bisa dibuka dosen.
-> `http://127.0.0.1` hanya alamat lokal, bukan URL live.
+> **URL aplikasi live:** [Buka INHARA CAMP](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/).
+> Halaman login live sudah terbuka; uji login tiap role, data Supabase, dan
+> unduhan CSV sebelum pengumpulan. `http://127.0.0.1` hanya alamat lokal.
 
 ## Anggota kelompok
 

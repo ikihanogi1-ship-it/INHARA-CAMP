@@ -41,6 +41,8 @@ skenario manual pada tabel di atas.
 
 ## Instalasi bersih dan live
 
-Belum diverifikasi pada clone/folder baru maupun URL live. Sebelum mengumpulkan,
-catat versi Python, hasil instalasi `requirements.txt`, hasil pytest, URL live,
-serta bukti pengujian pada browser incognito.
+Instalasi bersih pada folder baru belum diverifikasi. URL [INHARA CAMP di
+Streamlit Community Cloud](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/)
+berhasil membuka halaman login. Login tiap role, operasi dengan database
+Supabase, unduhan CSV, serta uji melalui browser incognito belum diverifikasi;
+lengkapi hasil dan screenshot aktual sebelum pengumpulan.
