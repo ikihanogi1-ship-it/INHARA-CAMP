@@ -125,7 +125,8 @@ INHARA-CAMP/
     └── screenshot/
         ├── Dasbor Role kepala.png
         ├── Dasbor Role petugas.png
-        └── Dasbor Role owner.png
+        ├── Dasbor Role owner.png
+        └── Tim Pengembang NIM.png
 ```
 
 Database lokal `inhara_camp.db`, Secrets lokal, virtual environment, dan backup

@@ -39,6 +39,7 @@ Screenshot halaman role live yang sudah tersedia:
 - [Ringkasan Kepala](<screenshot/Dasbor Role kepala.png>)
 - [Ringkasan Petugas](<screenshot/Dasbor Role petugas.png>)
 - [Dasbor Owner](<screenshot/Dasbor Role owner.png>)
+- [Tim Pengembang dan NIM](<screenshot/Tim Pengembang NIM.png>)
 
 Screenshot menggunakan data simulasi. Bukti halaman role tidak menggantikan
 pengujian otorisasi backend. Tambahkan screenshot pembatalan/audit Kepala dan
