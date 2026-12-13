@@ -31,7 +31,10 @@ Kredensial tersebut khusus untuk aplikasi dan data simulasi publik. Jangan
 gunakan pada aplikasi atau sistem produksi. Akun Petugas/Owner dibuat otomatis
 pada setiap startup jika `[demo_accounts]` dikonfigurasi dan username belum
 terdaftar, termasuk pada database yang sudah berisi transaksi. Akun yang sudah
-ada tidak diubah atau di-reset. Untuk memulihkan akses Kepala, tambahkan
+ada tidak diubah atau di-reset. Jika akun yang dikonfigurasi berstatus nonaktif
+atau memiliki peran berbeda, aplikasi mencatat peringatan dan tetap dapat
+dibuka; Kepala dapat mengelolanya melalui **Pengguna & audit**. Untuk
+memulihkan akses Kepala, tambahkan
 `kepala_username` dan `kepala_password` opsional dengan username baru ke
 `[demo_accounts]`; akun tersebut akan dibuat tanpa mengubah akun lama.
 

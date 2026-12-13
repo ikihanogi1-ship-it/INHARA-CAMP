@@ -4,6 +4,7 @@ import csv
 import hashlib
 import hmac
 import io
+import logging
 import os
 import re
 import sqlite3
@@ -29,6 +30,7 @@ BACKUP_DIR = Path(__file__).with_name("backups")
 BACKUP_RETENTION = 30
 DEFAULT_CATALOG_VERSION = "1"
 LOGO_PATH = Path(__file__).with_name("Logo Inhara.png")
+LOGGER = logging.getLogger(__name__)
 FINE_RATE_PERCENT = 20
 PAYMENT_METHODS = ("Tunai", "QRIS")
 USER_ROLES = ("Petugas", "Kepala", "Owner")
@@ -1129,8 +1131,12 @@ def seed_demo_accounts(connection: DatabaseConnection) -> None:
         ).fetchone()
         if existing:
             if existing["role"] != role or not existing["is_active"]:
-                raise RuntimeError(
-                    f"Akun demo {username} sudah ada dengan status/peran berbeda."
+                LOGGER.warning(
+                    "Configured demo account %r is inactive or has role %r "
+                    "(expected %r); leaving the existing account unchanged.",
+                    username,
+                    existing["role"],
+                    role,
                 )
             continue
         cursor = connection.execute(
