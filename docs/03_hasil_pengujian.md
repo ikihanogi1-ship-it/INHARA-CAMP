@@ -15,7 +15,7 @@ manual (misalnya hasil unduh CSV) sebelum pengumpulan.
 | 5 | Login sebagai Petugas | Coba mengubah master atau membatalkan transaksi | Ditolak backend; data tetap sama | Belum diuji manual | Belum diuji; catat data sebelum/sesudah |
 | 6 | Login sebagai Kepala | Buat akun demo dan ubah master | Aksi berhasil dan tercatat | Screenshot live memperlihatkan Ringkasan dan menu Pengguna & audit. Aksi dan audit belum diverifikasi. | Parsial; uji aksi dan audit masih pending |
 | 7 | Login sebagai Owner | Coba membuat/mengubah/membatalkan transaksi | Tidak tersedia; data tetap sama | Belum diuji manual | Belum diuji; catat data sebelum/sesudah |
-| 8 | Login sebagai Owner | Buka dasbor dan unduh CSV | Hanya ringkasan/ekspor baca-saja tampil | Dasbor Owner terlihat pada screenshot live. Sidebar menyatakan data tersimpan di SQLite lokal; unduhan CSV belum dikonfirmasi. | Parsial; screenshot tersedia, CSV dan koneksi Supabase belum dikonfirmasi |
+| 8 | Login sebagai Owner | Buka dasbor dan unduh CSV | Hanya ringkasan/ekspor baca-saja tampil | Dasbor Owner terlihat pada screenshot live. Sidebar menyatakan data tersimpan di SQLite lokal; unduhan CSV belum dikonfirmasi. | Parsial; screenshot tersedia, CSV dan pengisian ulang saat database kosong belum dikonfirmasi |
 | 9 | Stok alat tersedia | Catat transaksi dengan tanggal dan jumlah valid | Transaksi tercatat dan unit teralokasi | Belum diuji manual | Belum diuji; lampirkan kode transaksi |
 | 10 | Transaksi sewa belum dimulai | Kepala membatalkan dengan alasan | Status batal, pembuat/pembatal/waktu/alasan tersimpan | Belum diuji manual | Belum diuji; lampirkan riwayat |
 | 11 | Ada transaksi batal | Lihat laporan dan ketersediaan unit | Riwayat tidak terhapus; unit tersedia lagi | Belum diuji manual | Belum diuji; lampirkan riwayat |
@@ -51,7 +51,8 @@ skenario manual pada tabel di atas.
 
 Instalasi bersih pada folder baru belum diverifikasi. URL [INHARA CAMP di
 Streamlit Community Cloud](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/)
-menampilkan halaman role pada screenshot di atas. Screenshot Owner menyatakan
-data tersimpan di SQLite lokal, sehingga koneksi Supabase belum terkonfirmasi.
+menampilkan halaman role pada screenshot di atas. Sidebar menunjukkan SQLite
+lokal, yang sesuai untuk hosting gratis menurut modul; persistensi tidak
+dijamin. Pastikan data simulasi terisi otomatis saat database kosong.
 Unduhan CSV, penolakan operasi lintas role, skenario transaksi, dan uji melalui
 browser incognito masih perlu diverifikasi sebelum pengumpulan.

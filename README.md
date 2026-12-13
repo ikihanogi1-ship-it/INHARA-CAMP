@@ -7,8 +7,9 @@ menggabungkan proses tersebut dalam aplikasi dengan role Petugas, Kepala, dan
 Owner.
 
 > **URL aplikasi live:** [Buka INHARA CAMP](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/).
-> Halaman login live sudah terbuka; uji login tiap role, data Supabase, dan
-> unduhan CSV sebelum pengumpulan. `http://127.0.0.1` hanya alamat lokal.
+> Screenshot halaman role Petugas, Kepala, dan Owner tersedia di
+> `docs/screenshot/`. Uji unduh CSV dan penolakan akses backend masih perlu
+> dilengkapi sebelum pengumpulan. `http://127.0.0.1` hanya alamat lokal.
 
 ## Anggota kelompok
 
@@ -118,7 +119,12 @@ INHARA-CAMP/
     ├── 01_erd_dan_kamus_data.md
     ├── 02_rancangan_akses_dan_dasbor.md
     ├── 03_hasil_pengujian.md
-    └── 04_panduan_pengguna.md
+    ├── 04_panduan_pengguna.md
+    ├── erd_inhara_camp.png
+    └── screenshot/
+        ├── Dasbor Role kepala.png
+        ├── Dasbor Role petugas.png
+        └── Dasbor Role owner.png
 ```
 
 Database lokal `inhara_camp.db`, Secrets lokal, virtual environment, dan backup
@@ -135,10 +141,10 @@ pertama jika database belum memiliki Kepala aktif; mengubahnya tidak mereset
 akun Kepala yang sudah ada. Akun demo yang dikonfigurasi dibuat hanya jika
 username belum digunakan. Gunakan username baru untuk memulihkan akses jika
 sandi akun lama tidak diketahui. Password disimpan di database hanya sebagai
-hash. Jangan commit file `secrets.toml`.
-Untuk Streamlit Cloud, salin `[auth]` dan `[demo_accounts]` ke **Secrets**,
-tambahkan `[database]` dengan URI Supabase yang valid, lalu pastikan data demo
-tetap simulasi.
+hash. Jangan commit file `secrets.toml`. Untuk Streamlit Cloud, salin `[auth]`
+dan `[demo_accounts]` ke **Secrets**. Bagian `[database]` bersifat opsional:
+tanpanya aplikasi memakai SQLite; jika digunakan, isikan URI PostgreSQL yang
+valid. Semua data live tetap harus berupa simulasi.
 
 ```toml
 [auth]
@@ -154,19 +160,14 @@ owner_password = "inharaowner1"
 # Optional additional Kepala account; use a new username if needed.
 # kepala_username = "kepala_baru"
 # kepala_password = "ganti-dengan-sandi-kuat-minimal-12-karakter"
-
-[database]
-url = "postgresql://postgres:ISI_PASSWORD@HOST:5432/postgres?sslmode=require"
 ```
 
 Kredensial pada contoh adalah akun demo publik yang hanya boleh dipakai untuk
-data simulasi. Untuk penggunaan lokal, bagian `[database]` boleh dihilangkan
-agar aplikasi menggunakan SQLite. Untuk Streamlit Cloud, masukkan bagian
-`[auth]` dan `[demo_accounts]` pada **Secrets** Streamlit Cloud, lalu buat
-proyek Supabase dan salin URI PostgreSQL dari **Connect** ke `database.url`.
-Pilih koneksi **Session pooler** bila Direct connection tidak dapat dijangkau
-dari jaringan Streamlit Cloud. Jangan menaruh URI database produksi di kode
-atau repository.
+data simulasi. SQLite dapat digunakan secara lokal maupun pada Streamlit Cloud.
+Penyimpanan SQLite di hosting gratis dapat bersifat sementara; aplikasi harus
+mengisi ulang data simulasi saat database kosong. PostgreSQL/Supabase hanya
+opsi jika memerlukan penyimpanan persisten. Jangan menaruh URI database
+produksi di kode atau repository.
 
 ```powershell
 Copy-Item .streamlit\secrets.toml.example .streamlit\secrets.toml
@@ -195,12 +196,13 @@ akun Kepala awal dari Streamlit Secrets; Kepala dapat membuat akun Petugas dan
 Owner melalui menu **Pengguna & audit**. Akun dari `[demo_accounts]` akan
 dipastikan tersedia setiap startup bila username belum terpakai; sandi akun
 yang sudah ada tidak diubah. Pada Streamlit Cloud, aplikasi memakai PostgreSQL
-Supabase saat `database.url` tersedia; SQLite lokal
-di lingkungan cloud tidak dijamin bertahan setelah aplikasi dimulai ulang.
+Supabase saat `database.url` tersedia; jika tidak, aplikasi memakai SQLite.
+File SQLite pada hosting gratis dapat hilang setelah sleep atau redeploy, jadi
+pastikan database kosong otomatis diisi lagi dengan data simulasi saat startup.
 Database lama dimigrasikan dengan mengubah role Admin menjadi Kepala tanpa
 menonaktifkan akun Petugas yang sudah ada. Backup harian otomatis hanya berlaku
-untuk SQLite lokal. Aktifkan backup database Supabase sebelum memakai data
-operasional.
+untuk SQLite lokal. Jika memakai Supabase untuk data persisten, atur backup
+database di Supabase.
 
 ## Pemeriksaan sebelum demo
 
@@ -209,9 +211,9 @@ Untuk pemeriksaan bersih, buat virtual environment baru, install
 `python -m pytest -q` dan aplikasi. Alur demo: login Kepala, catat barang
 masuk dan penyewaan, catat pembayaran serta pengembalian, lalu periksa laporan
 dan audit trail. Owner membaca Dasbor Keputusan Bisnis, membandingkan periode,
-melihat peringkat/prioritas, dan mengunduh CSV. Uji deployment Streamlit Cloud
-hanya setelah menyiapkan PostgreSQL Supabase persisten dan backup database;
-kredensial database tidak disimpan di repository.
+melihat peringkat/prioritas, dan mengunduh CSV. SQLite cukup untuk demo sesuai
+modul selama data simulasi otomatis tersedia saat database kosong. PostgreSQL
+dan backup persisten adalah opsi, bukan syarat deployment UAS.
 
 Dokumen ERD, rancangan hak akses/dasbor, skenario pengujian, dan panduan
 pengguna berada di `docs/`. Lengkapi hasil aktual dan bukti uji manual pada
