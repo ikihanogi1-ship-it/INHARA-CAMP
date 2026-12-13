@@ -8,8 +8,9 @@ Owner.
 
 > **URL aplikasi live:** [Buka INHARA CAMP](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/).
 > Screenshot halaman role Petugas, Kepala, dan Owner tersedia di
-> `docs/screenshot/`. Uji unduh CSV dan penolakan akses backend masih perlu
-> dilengkapi sebelum pengumpulan. `http://127.0.0.1` hanya alamat lokal.
+> `docs/screenshot/`. Uji manual/live untuk unduhan CSV dan alur transaksi/audit
+> masih perlu dilengkapi sebelum pengumpulan; cakupan otomatis tercatat di
+> `docs/03_hasil_pengujian.md`. `http://127.0.0.1` hanya alamat lokal.
 
 ## Anggota kelompok
 
