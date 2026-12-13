@@ -53,8 +53,10 @@ tidak menggantikan skenario black-box UI atau demo live end-to-end.
 
 Clone bersih dari cabang `main` berhasil diuji pada Python 3.13.14: instalasi
 dependensi, 51 tes, seed multi-periode, startup Streamlit, dan health endpoint
-berhasil. Python 3.12 tidak tersedia pada environment ini, sehingga versi target
-modul belum diuji. URL [INHARA CAMP di Streamlit Community
+berhasil. Python 3.12.10 sudah terpasang dan ketiga berkas Python lolos
+pemeriksaan sintaks, tetapi instalasi dependensi pada clone Python 3.12 timeout
+saat mengunduh wheel dari PyPI; pytest dan seed pada versi target belum dijalankan.
+URL [INHARA CAMP di Streamlit Community
 Cloud](https://inhara-camp-mwqfknwrokuumfz5p35red.streamlit.app/) dan login
 semua role dikonfirmasi pengguna; sidebar menunjukkan SQLite lokal, yang sesuai
 untuk hosting gratis menurut modul, tetapi persistensi tidak dijamin. Unduhan
